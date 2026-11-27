@@ -1,2 +1,5 @@
 # ja-yomi-corpus-data
-Published Japanese reading corpus, reader, and correction tracker.
+
+This repository is the publication home for a Japanese corpus with reading annotations. It will host corpus releases, a browser-based reader with furigana, and correction submissions.
+
+The corpus and reader are in preparation. [GitHub Issues](https://github.com/hiroshi-manabe/ja-yomi-corpus-data/issues) is the correction tracker.
