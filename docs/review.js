@@ -633,7 +633,7 @@ function discardSavedWork(session) {
 }
 
 function removeSavedWork(session) {
-  if (!writeSessions(sessions.filter(item => item.id !== session.id))) return;
+  if (!writeSessions(sessions.filter(item => item.id !== session.id))) return false;
   if (preparedId === session.id) {
     preparedId = undefined;
     $("payload-box").hidden = true;
@@ -645,6 +645,7 @@ function removeSavedWork(session) {
   }
   notice();
   draw();
+  return true;
 }
 
 async function reopenPreparedIssue(session) {
@@ -751,6 +752,20 @@ function showPreparedIssue(session, open = false) {
     window.open(url, "_blank", "noopener");
     copyIssueText();
   }
+}
+
+function currentPreparedIssue() {
+  return sessions.find(item => item.id === preparedId && item.phase === "prepared");
+}
+
+function showSubmissionResult() {
+  const session = currentPreparedIssue();
+  if (!session) return;
+  const stale = staleDocuments(session, index).length > 0;
+  $("retry-issue").hidden = stale;
+  $("submission-stale").hidden = !stale;
+  $("submission-error").hidden = true;
+  $("submission-result").showModal();
 }
 
 async function searchCompleted(query, {restore = false} = {}) {
@@ -872,10 +887,20 @@ function configure() {
   });
   $("cancel-issue").addEventListener("click", () => $("confirm-issue").close());
   $("copy-payload").addEventListener("click", copyIssueText);
-  $("issue-submitted").addEventListener("click", () => {
-    const session = sessions.find(item => item.id === preparedId && item.phase === "prepared");
-    if (session && confirm("GitHub にイシューを提出しましたか？ 保存したイシュー本文と非公開コメントをこのブラウザーから削除します。")) {
-      removeSavedWork(session);
+  $("issue-submitted").addEventListener("click", showSubmissionResult);
+  $("retry-issue").addEventListener("click", () => {
+    const session = currentPreparedIssue();
+    if (!session || staleDocuments(session, index).length) return;
+    $("submission-result").close();
+    showPreparedIssue(session, true);
+  });
+  $("confirm-submitted").addEventListener("click", () => {
+    const session = currentPreparedIssue();
+    if (!session || removeSavedWork(session)) {
+      $("submission-result").close();
+    } else {
+      $("submission-error").textContent = $("session-notice").textContent;
+      $("submission-error").hidden = false;
     }
   });
   $("reset-search").addEventListener("click", () => navigateSelection(() => {

@@ -83,6 +83,17 @@
       <a id="private-notes" download="ja-yomi-review-private.json" hidden>非公開コメントを保存</a>
       <button id="issue-submitted" type="button">提出済みにする</button>
     </details>
+    <dialog id="submission-result" aria-labelledby="submission-result-title">
+      <h2 id="submission-result-title">GitHub にイシューを提出できましたか？</h2>
+      <p>提出できなかった場合は、保存した本文で再試行できます。提出済みにすると、このブラウザーに保存した本文と非公開コメントを削除します。</p>
+      <p id="submission-stale" hidden>文書が更新されたため、この下書きは再提出できません。本文は引き続き確認できます。</p>
+      <p id="submission-error" role="alert" hidden></p>
+      <form method="dialog" class="actions">
+        <button autofocus>下書きを残す</button>
+        <button id="retry-issue" type="button">GitHub で再試行</button>
+        <button id="confirm-submitted" class="primary" type="button">提出済みにする</button>
+      </form>
+    </dialog>
     <dialog id="change-selection" aria-labelledby="change-selection-title">
       <h2 id="change-selection-title">作業する文書を変更しますか？</h2>
       <p>中断すると、修正内容と読んでいた位置を保存します。</p>

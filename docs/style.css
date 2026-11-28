@@ -51,7 +51,7 @@ input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .submission { padding: 8px 1px; color: var(--muted); }
 .submission p { margin: 0; }
 #review-phase { font-weight: 650; }
-#session-notice, #issue-error { color: #853318; }
+#session-notice, #issue-error, #submission-stale, #submission-error { color: #853318; }
 #saved-sessions { margin-top: 12px; }
 #saved-sessions h2, dialog h2 { margin: 0 0 8px; font-size: 1.05rem; }
 #session-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
