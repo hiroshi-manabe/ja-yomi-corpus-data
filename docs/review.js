@@ -7,6 +7,7 @@ const controls = ["size", "font", "scale", "spaces", "highlight", "changed"];
 const notes = {
   skip_alphabet: "スキップ（英字など）",
   skip_source: "スキップ（原文）",
+  skip_masking: "スキップ（伏せ字）",
   boundary_review: "区切りの確認が必要",
 };
 const voiceGroups = "カガ キギ クグ ケゲ コゴ サザ シジ スズ セゼ ソゾ タダ チヂ ツヅ テデ トド ハバパ ヒビピ フブプ ヘベペ ホボポ".split(" ");
