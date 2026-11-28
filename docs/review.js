@@ -311,7 +311,7 @@ function renderDocument(doc) {
       continue;
     }
     if (detail && !sentence.detail?.length) continue;
-    const hasChange = sentence.units?.some(unit => unit.changes.length || unit.review.length);
+    const hasChange = sentence.dictionary?.length || sentence.units?.some(unit => unit.changes.length || unit.review.length);
     if ($("changed").checked && !hasChange) continue;
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
@@ -336,6 +336,16 @@ function renderDocument(doc) {
     line.append(label, text, actions);
     row.append(line);
     if (notes[sentence.status]) row.append(element("p", notes[sentence.status], "sentence-note"));
+    if (sentence.dictionary?.length) {
+      const entries = element("ul", undefined, "dictionary-notes");
+      for (const entry of sentence.dictionary) {
+        const proposed = entry.kind === "proposed";
+        const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
+        entries.append(element("li", (proposed ? "登録候補" : "辞書登録済み") + " · " + term + "（" + entry.reading + "）",
+          proposed ? "dictionary-proposed" : "dictionary-registered"));
+      }
+      row.append(entries);
+    }
     if (detail) for (const item of sentence.detail) {
       const span = item.span ? [...sentence.text].slice(...item.span).join("") + " · " : "";
       row.append(element("p", span + item.note_ja + (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));

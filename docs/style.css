@@ -88,6 +88,9 @@ rt { font-size: .49em; user-select: none; }
 }
 .excluded-placeholder:last-child { border-bottom: 0; }
 .sentence-note, .editor { margin: 2px 0 7px 45px; }
+.dictionary-notes { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 2px 45px; padding: 0; list-style: none; }
+.dictionary-notes li { padding: 1px 6px; border-radius: 4px; background: #eeeee6; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.dictionary-notes .dictionary-proposed { background: #f8ebd5; color: #654822; }
 .editor { padding: 10px; background: var(--paper); border-radius: 5px; }
 .editor .actions { margin-top: 6px; }
 .editor .warning { color: #853318; }
@@ -99,6 +102,6 @@ a { color: var(--accent); }
   .line { gap: 5px; grid-template-columns: 3.5ch minmax(0, 1fr); }
   .line .controls { grid-column: 2; }
   .sentence { padding-inline: 9px; }
-  .sentence-note, .editor { margin-left: 30px; }
+  .sentence-note, .dictionary-notes, .editor { margin-left: 30px; }
   .numbers { max-height: 94px; }
 }
