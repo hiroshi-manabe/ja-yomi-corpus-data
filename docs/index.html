@@ -57,16 +57,54 @@
         <button id="prev-page">前へ</button><span id="page-number"></span><button id="next-page">次へ</button>
       </div>
     </section>
+    <section id="saved-sessions" class="panel" aria-label="保存した作業" hidden>
+      <h2>保存した作業</h2>
+      <ul id="session-list"></ul>
+    </section>
     <div class="submission toolbar">
-      <p id="status" role="status">文書一覧を読み込み中です。</p>
-      <button id="submit" class="primary" disabled>イシューを準備</button>
+      <div>
+        <p id="review-phase"></p>
+        <p id="status" role="status">文書一覧を読み込み中です。</p>
+        <p id="session-notice" role="alert" hidden></p>
+      </div>
+      <div class="actions">
+        <button id="start-work" class="primary" disabled>作業開始</button>
+        <button id="pause-work" hidden>作業を中断</button>
+        <button id="discard-work" hidden>破棄</button>
+        <button id="submit" class="primary" hidden>イシューを準備</button>
+      </div>
     </div>
     <details id="payload-box" hidden>
       <summary>イシュー本文</summary>
       <label for="payload">GitHub のイシュー本文に貼り付けてください。</label>
       <textarea readonly id="payload" rows="8"></textarea>
+      <button id="copy-payload" type="button">本文をコピー</button>
+      <a id="issue-link" target="_blank" rel="noopener">GitHub でイシューを開く</a>
       <a id="private-notes" download="ja-yomi-review-private.json" hidden>非公開コメントを保存</a>
+      <button id="issue-submitted" type="button">提出済みにする</button>
     </details>
+    <dialog id="change-selection" aria-labelledby="change-selection-title">
+      <h2 id="change-selection-title">作業する文書を変更しますか？</h2>
+      <p>中断すると、修正内容と読んでいた位置を保存します。</p>
+      <form method="dialog" class="actions">
+        <button value="keep" autofocus>続ける</button>
+        <button value="pause">作業を中断</button>
+        <button value="discard">破棄して変更</button>
+      </form>
+    </dialog>
+    <dialog id="confirm-issue" aria-labelledby="confirm-issue-title">
+      <h2 id="confirm-issue-title">提出する文書を選択</h2>
+      <form id="issue-selection">
+        <p>確認を終えた文書を選んでください。修正がなくても提出できます。</p>
+        <button id="select-all-issue-docs" type="button">すべて選択</button>
+        <fieldset id="issue-documents" aria-label="提出する文書"></fieldset>
+        <p id="issue-error" role="alert"></p>
+        <div class="actions">
+          <button id="cancel-issue" type="button">キャンセル</button>
+          <button id="make-issue" class="primary" type="submit" disabled>イシューを準備</button>
+        </div>
+      </form>
+    </dialog>
     <section id="reader" aria-label="本文" aria-busy="true"></section>
     <noscript>文書を表示するには JavaScript を有効にしてください。</noscript>
   </main>

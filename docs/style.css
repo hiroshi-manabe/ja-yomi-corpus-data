@@ -47,8 +47,25 @@ input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .numbers { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; max-height: 124px; overflow: auto; padding: 3px; }
 .numbers button { width: 47px; font-variant-numeric: tabular-nums; }
 .numbers button.excluded-number { border-style: dashed; color: var(--muted); }
+.numbers button.reserved-number { border-bottom: 3px dotted var(--focus); }
 .submission { padding: 8px 1px; color: var(--muted); }
 .submission p { margin: 0; }
+#review-phase { font-weight: 650; }
+#session-notice, #issue-error { color: #853318; }
+#saved-sessions { margin-top: 12px; }
+#saved-sessions h2, dialog h2 { margin: 0 0 8px; font-size: 1.05rem; }
+#session-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+#session-list li { padding-block: 4px; overflow-wrap: anywhere; }
+.session-label { min-width: 0; }
+.session-label small { display: block; color: #853318; }
+dialog {
+  width: min(440px, 100% - 24px); max-height: calc(100% - 24px); overflow: auto;
+  padding: 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); color: var(--ink);
+}
+dialog::backdrop { background: #222b2766; }
+#issue-documents { border: 0; max-height: 42vh; overflow: auto; margin: 8px 0; padding: 0 4px; }
+#issue-documents label { display: block; padding-block: 3px; }
+#payload-box a, #payload-box button { margin: 8px 10px 0 0; }
 #payload-box { margin-bottom: 15px; }
 textarea { display: block; width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 5px; }
 #reader { --typeface: var(--mincho); --body-size: 25px; --nonkana: 1; }
@@ -58,6 +75,7 @@ textarea { display: block; width: 100%; padding: 10px; border: 1px solid var(--l
 .document { background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; overflow: clip; margin-bottom: 15px; }
 .document h2 { font: 650 1.1rem/1.2 system-ui, var(--gothic); margin: 0; }
 .document > header { padding: 11px 16px; border-bottom: 1px solid var(--line); }
+#reader:not(.working) .document > header { color: var(--muted); background: var(--paper); }
 .actions { display: inline-flex; gap: 5px; flex-wrap: wrap; }
 .actions button { font-size: .82rem; min-height: 28px; }
 .controls { align-self: center; }
