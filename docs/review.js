@@ -39,7 +39,8 @@ function groupText(text) {
 }
 
 function activeEntries() {
-  const active = index.documents.filter(doc => doc.state === (mode === "completed" ? "completed" : queue));
+  const state = mode === "completed" ? "completed" : queue;
+  const active = index.documents.filter(doc => doc.state === state || (state === "bulk" && doc.state === "excluded"));
   return showSearch ? active.filter(doc => showSearch.has(doc.number)) : active;
 }
 
@@ -81,7 +82,8 @@ function renderIndex() {
       if (selected.has(doc.number)) selected.delete(doc.number);
       else selected.add(doc.number);
       draw();
-    }, "文書 " + doc.number + " · " + doc.count + " 文");
+    }, "文書 " + doc.number + " · " + (doc.state === "excluded" ? "除外済み" : doc.count + " 文"));
+    if (doc.state === "excluded") node.classList.add("excluded-number");
     node.setAttribute("aria-pressed", selected.has(doc.number));
     return node;
   }));
@@ -97,7 +99,8 @@ function renderIndex() {
 function record(key, change) {
   if (change) edits.set(key, change);
   else edits.delete(key);
-  $("submit").disabled = !edits.size && (!selected.size || mode === "completed");
+  $("submit").disabled = !edits.size && (mode === "completed" || !activeEntries().some(
+    doc => doc.state !== "excluded" && selected.has(doc.number)));
 }
 
 function readingChoice(doc, sentence, unit, indexAt) {
@@ -295,9 +298,18 @@ function renderDocument(doc) {
   section.id = "document-" + doc.number;
   const header = element("header", undefined, "toolbar");
   const detail = doc.state === "detail";
-  header.append(element("h2", "文書 " + doc.number), scopeActions(doc));
+  header.append(element("h2", "文書 " + doc.number));
   section.append(header);
+  if (doc.state === "excluded") {
+    section.append(element("p", "この文書は除外されました。", "excluded-placeholder"));
+    return section;
+  }
+  header.append(scopeActions(doc));
   for (const sentence of doc.sentences) {
+    if (sentence.status === "excluded") {
+      if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
+      continue;
+    }
     if (detail && !sentence.detail?.length) continue;
     const hasChange = sentence.units?.some(unit => unit.changes.length || unit.review.length);
     if ($("changed").checked && !hasChange) continue;
@@ -377,7 +389,11 @@ function prepareIssue() {
   if (windowRef) windowRef.opener = null;
   const pending = [...edits.values()];
   if (mode === "in-progress") {
-    for (const doc of selected) pending.push({op: queue === "detail" ? "approve_details" : "approve_bulk", doc});
+    for (const doc of activeEntries()) {
+      if (doc.state !== "excluded" && selected.has(doc.number)) {
+        pending.push({op: queue === "detail" ? "approve_details" : "approve_bulk", doc: doc.number});
+      }
+    }
   }
   const excluded = pending.filter(op => op.op === "exclude");
   const operations = pending.filter(op => op.op === "exclude" || !excluded.some(item => item.doc === op.doc &&

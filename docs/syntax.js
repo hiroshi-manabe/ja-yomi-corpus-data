@@ -96,6 +96,7 @@ export function splitReading(whole, left, right, words) {
 }
 
 export function matches(sentence, query) {
+  if (sentence.status === "excluded") return false;
   if (!query.includes(" ") && !query.includes("/") && !query.includes("\\")) {
     return sentence.text.includes(query);
   }

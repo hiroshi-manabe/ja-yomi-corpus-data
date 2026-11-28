@@ -46,6 +46,7 @@ input[type=number] { width: 5em; }
 input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .numbers { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; max-height: 124px; overflow: auto; padding: 3px; }
 .numbers button { width: 47px; font-variant-numeric: tabular-nums; }
+.numbers button.excluded-number { border-style: dashed; color: var(--muted); }
 .submission { padding: 8px 1px; color: var(--muted); }
 .submission p { margin: 0; }
 #payload-box { margin-bottom: 15px; }
@@ -81,6 +82,11 @@ rt { font-size: .49em; user-select: none; }
 .edited { background: var(--accent-soft); }
 .cleared { border-bottom: 2px dashed var(--focus); }
 .skipped .text { color: var(--muted); }
+.excluded-placeholder {
+  margin: 0; padding: 9px 16px; color: var(--muted);
+  border-bottom: 1px dashed var(--line); font-size: .86rem;
+}
+.excluded-placeholder:last-child { border-bottom: 0; }
 .sentence-note, .editor { margin: 2px 0 7px 45px; }
 .editor { padding: 10px; background: var(--paper); border-radius: 5px; }
 .editor .actions { margin-top: 6px; }
