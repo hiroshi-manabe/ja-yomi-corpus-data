@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
+  <title>日本語読みコーパス</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="review.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap masthead-content">
+      <a class="wordmark" href="./">日本語読みコーパス</a>
+      <nav aria-label="表示モード">
+        <button id="in-progress" aria-pressed="true">処理中</button>
+        <button id="completed" aria-pressed="false">処理済み</button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="panel" aria-label="文書の選択">
+      <div class="toolbar">
+        <div id="queues" class="tabs">
+          <button data-queue="bulk" aria-pressed="true">一括処理 <span id="bulk-count"></span></button>
+          <button data-queue="detail" aria-pressed="false">詳細処理 <span id="detail-count"></span></button>
+        </div>
+        <details id="display">
+          <summary>表示設定</summary>
+          <div class="settings">
+            <label>文字サイズ <input type="range" id="size" min="18" max="40" value="25"></label>
+            <label>書体 <select id="font"><option value="mincho">明朝</option><option value="gothic">ゴシック</option><option value="mixed">かな以外ゴシック</option></select></label>
+            <label>かな以外の倍率 <input type="range" id="scale" min="0.75" max="1.5" value="1" step="0.05"></label>
+            <label><input type="checkbox" id="spaces"> 区切りに空きを入れる</label>
+            <label><input type="checkbox" id="highlight" checked> 変更箇所を強調</label>
+            <label><input type="checkbox" id="changed"> 変更箇所がある文だけ</label>
+          </div>
+        </details>
+      </div>
+      <form id="search" class="selection-tools" hidden>
+        <label for="query">検索</label>
+        <input id="query" placeholder="処理/しょり 済み/ずみ">
+        <button>検索</button><button id="reset-search" type="button">解除</button>
+      </form>
+      <div class="selection-tools">
+        <label>次の <input id="next-count" aria-label="次に選ぶ文書数" type="number" value="5" min="1" max="100"> 件</label>
+        <button id="select-next">選択</button>
+        <button id="clear-selection">選択解除</button>
+        <form id="jump">
+          <label>文書番号 <input id="document-number" type="number" min="1" required></label>
+          <button>移動</button>
+        </form>
+        <span id="selection-count"></span>
+      </div>
+      <div id="numbers" class="numbers" aria-label="文書番号"></div>
+      <div id="pagination" class="selection-tools" hidden>
+        <button id="prev-page">前へ</button><span id="page-number"></span><button id="next-page">次へ</button>
+      </div>
+    </section>
+    <div class="submission toolbar">
+      <p id="status" role="status">文書一覧を読み込み中です。</p>
+      <button id="submit" class="primary" disabled>イシューを準備</button>
+    </div>
+    <details id="payload-box" hidden>
+      <summary>イシュー本文</summary>
+      <label for="payload">GitHub のイシュー本文に貼り付けてください。</label>
+      <textarea readonly id="payload" rows="8"></textarea>
+      <a id="private-notes" download="ja-yomi-review-private.json" hidden>非公開コメントを保存</a>
+    </details>
+    <section id="reader" aria-label="本文" aria-busy="true"></section>
+    <noscript>文書を表示するには JavaScript を有効にしてください。</noscript>
+  </main>
+  <footer class="wrap">
+    日本語の本文出典 <a href="https://huggingface.co/datasets/HuggingFaceFW/fineweb-2">Hugging Face FineWeb2</a> /
+    <a href="https://commoncrawl.org/">Common Crawl</a> ·
+    <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>
+  </footer>
+</body>
+</html>

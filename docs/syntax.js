@@ -1,0 +1,107 @@
+const kana = /^[ァ-ヺー]+$/u;
+const anchor = /[ァ-ヺー]/gu;
+const bearing = /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}]/u;
+
+export const katakana = value => value.normalize("NFKC").replace(/[ぁ-ゖ]/gu,
+  character => String.fromCodePoint(character.codePointAt(0) + 0x60));
+export const hiragana = value => value.replace(/[ァ-ヶ]/gu,
+  character => String.fromCodePoint(character.codePointAt(0) - 0x60));
+export const surfaceText = units => units.map(unit => unit.surface).join("");
+
+function escapeToken(value) {
+  return value.replace(/[ \/\\]/gu, "\\$&");
+}
+
+export function printUnits(units) {
+  return units.map(unit => escapeToken(unit.surface) +
+    (unit.reading ? "/" + escapeToken(unit.reading) : "")).join(" ");
+}
+
+export function parseUnits(input) {
+  const units = [];
+  let surface = "", reading = "", escaped = false, inReading = false;
+  function flush() {
+    if (!surface) {
+      if (inReading) throw new Error("読みの前に表記を入力してください。");
+      return;
+    }
+    const normalized = inReading ? katakana(reading) : null;
+    if (inReading && !kana.test(normalized)) throw new Error("読みはひらがな・カタカナで入力してください。");
+    units.push({surface, reading: normalized});
+    surface = reading = "";
+    inReading = false;
+  }
+  for (const char of input) {
+    if (escaped) {
+      if (!" /\\".includes(char)) throw new Error("バックスラッシュの直後に空白・スラッシュ・バックスラッシュを入力してください。");
+      if (inReading) reading += char;
+      else surface += char;
+      escaped = false;
+    } else if (char === "\\") escaped = true;
+    else if (char === " ") flush();
+    else if (char === "/" && !inReading) inReading = true;
+    else if (inReading) reading += char;
+    else surface += char;
+  }
+  if (escaped) throw new Error("末尾のバックスラッシュの後に文字が必要です。");
+  flush();
+  return units;
+}
+
+function anchorsMatch(visible, pronounced) {
+  if (visible === pronounced) return true;
+  if (visible === "ヶ" || visible === "ケ") return "ガケ".includes(pronounced);
+  if (visible === "ッ") return pronounced === "ツ";
+  return false;
+}
+
+export function validReading(unit) {
+  if (!unit.reading) return !bearing.test(unit.surface);
+  const written = katakana(unit.surface.replace(/[〜～ーｰ]+/gu, "ー"));
+  const letters = [...written];
+  const memo = new Map();
+  function match(i, j) {
+    if (i === letters.length) return j === unit.reading.length;
+    const key = i + ":" + j;
+    if (memo.has(key)) return memo.get(key);
+    const next = letters[i];
+    let ok;
+    if (kana.test(next)) {
+      ok = j < unit.reading.length && anchorsMatch(next, unit.reading[j]) && match(i + 1, j + 1);
+    } else if (bearing.test(next)) {
+      ok = false;
+      for (let end = j + 1; !ok && end <= unit.reading.length; end++) ok = match(i + 1, end);
+    } else {
+      ok = match(i + 1, j);
+    }
+    memo.set(key, ok);
+    return ok;
+  }
+  if (!bearing.test(written) && ![...written.matchAll(anchor)].length) return false;
+  return match(0, 0);
+}
+
+export function splitReading(whole, left, right, words) {
+  if (!whole) return [];
+  const found = [];
+  for (let cut = 1; cut < whole.length; cut++) {
+    const before = whole.slice(0, cut), after = whole.slice(cut);
+    const score = Number((words[left] || []).includes(before)) + Number((words[right] || []).includes(after));
+    if (score && validReading({surface: left, reading: before}) && validReading({surface: right, reading: after})) {
+      found.push({before, after, score});
+    }
+  }
+  const best = Math.max(...found.map(option => option.score));
+  return found.filter(option => option.score === best);
+}
+
+export function matches(sentence, query) {
+  if (!query.includes(" ") && !query.includes("/") && !query.includes("\\")) {
+    return sentence.text.includes(query);
+  }
+  const wanted = parseUnits(query);
+  const actual = sentence.units || [];
+  return wanted.length > 0 && actual.some((_, start) => wanted.every((unit, i) =>
+    actual[start + i]?.surface === unit.surface &&
+    (!unit.reading || actual[start + i]?.reading === unit.reading)));
+}
