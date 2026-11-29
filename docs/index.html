@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=boundary-join">
-  <script type="module" src="review.js?v=tentative-skip-ruby"></script>
+  <link rel="stylesheet" href="style.css?v=scope-toggles">
+  <script type="module" src="review.js?v=scope-toggles"></script>
 </head>
 <body>
   <header class="masthead">
@@ -25,16 +25,6 @@
           <button data-queue="bulk" aria-pressed="true">一括処理 <span id="bulk-count"></span></button>
           <button data-queue="detail" aria-pressed="false">詳細処理 <span id="detail-count"></span></button>
         </div>
-        <div class="visibility-toggles" role="group" aria-label="表示する状態">
-          <label class="visibility-toggle">
-            <input type="checkbox" id="show-skipped" aria-label="スキップされた文を表示" checked>
-            <span class="visibility-icon" title="スキップされた文の表示を切り替え" aria-hidden="true">⏭︎</span>
-          </label>
-          <label class="visibility-toggle excluded-toggle">
-            <input type="checkbox" id="show-excluded" aria-label="除外された文・文書を表示" checked>
-            <span class="visibility-icon" title="除外された文・文書の表示を切り替え" aria-hidden="true">⊘</span>
-          </label>
-        </div>
         <details id="display">
           <summary>表示設定</summary>
           <div class="settings">
@@ -44,6 +34,8 @@
             <label><input type="checkbox" id="spaces"> 区切りに空きを入れる</label>
             <label><input type="checkbox" id="highlight" checked> 変更箇所を強調</label>
             <label><input type="checkbox" id="changed"> 変更箇所がない文を隠す</label>
+            <label><input type="checkbox" id="hide-skipped"> スキップ文を隠す</label>
+            <label><input type="checkbox" id="hide-excluded"> 除外された文・文書を隠す</label>
           </div>
         </details>
       </div>

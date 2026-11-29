@@ -3,7 +3,7 @@ import {openSessionStore, prepareSubmission, staleDocuments} from "./review-sess
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
-const controls = ["size", "font", "scale", "spaces", "highlight", "changed", "show-skipped", "show-excluded"];
+const controls = ["size", "font", "scale", "spaces", "highlight", "changed", "hide-skipped", "hide-excluded"];
 const notes = {
   skip_alphabet: "スキップ（英字など）",
   skip_source: "スキップ（原文）",
@@ -46,7 +46,7 @@ function groupText(text) {
 function activeEntries({includeHiddenExcluded = false} = {}) {
   const state = mode === "completed" ? "completed" : queue;
   const active = index.documents.filter(doc => doc.state === state ||
-    (state === "bulk" && doc.state === "excluded" && (includeHiddenExcluded || $("show-excluded").checked)));
+    (state === "bulk" && doc.state === "excluded" && (includeHiddenExcluded || !$("hide-excluded").checked)));
   return showSearch ? active.filter(doc => showSearch.has(doc.number)) : active;
 }
 
@@ -203,11 +203,11 @@ function settings() {
   reader.style.setProperty("--nonkana", values.scale);
   reader.classList.toggle("spaces", values.spaces);
   reader.classList.toggle("highlight", values.highlight);
-  const filtering = values.changed || !values["show-skipped"] || !values["show-excluded"];
+  const filtering = values.changed || values["hide-skipped"] || values["hide-excluded"];
   reader.classList.toggle("has-visibility-filters", filtering);
   reader.classList.toggle("hide-unchanged", values.changed);
-  reader.classList.toggle("hide-skipped", !values["show-skipped"]);
-  reader.classList.toggle("hide-excluded", !values["show-excluded"]);
+  reader.classList.toggle("hide-skipped", values["hide-skipped"]);
+  reader.classList.toggle("hide-excluded", values["hide-excluded"]);
   if (!filtering) {
     showAllDocuments.clear();
     for (const section of reader.querySelectorAll(".document.show-all")) {
@@ -498,20 +498,32 @@ function scopeActions(doc, sentence = null) {
   const scope = doc.number + ":" + (sentence?.number || 0) + ":scope";
   const existing = edits.get(scope)?.op;
   const data = {doc: doc.number, ...(sentence ? {sentence: sentence.number} : {})};
-  for (const [label, op] of [["スキップ", "skip"], ["除外", "exclude"]]) {
-    box.append(button(existing === op ? label + "を取消" : label, () => {
-      if (existing !== op && op === "exclude" &&
-          !confirm((sentence ? "この文" : "この文書全体") + "を除外対象にしますか？ 提出後に確定した除外は元に戻せません。")) return;
-      record(scope, existing === op ? null : {op, ...data});
-      draw();
-    }));
+  const target = sentence ? "この文" : "この文書全体";
+  const originallySkipped = sentence ? sentence.status.startsWith("skip_") : Boolean(doc.skipped);
+  const skipOp = originallySkipped ? "unskip" : "skip";
+  const skipAction = originallySkipped ? "スキップ解除" : "スキップ";
+
+  function toggle(icon, label, action, pressed, op) {
+    const undo = existing === op;
+    const focus = scope + ":" + op;
+    const control = button(icon, () => {
+      if (op === "exclude" && !undo &&
+          !confirm(target + "を除外対象にしますか？ 提出後に確定した除外は元に戻せません。")) return;
+      record(scope, undo ? null : {op, ...data});
+      draw(focus);
+    }, undo ? action + "を取り消す" : action);
+    control.className = "scope-toggle";
+    control.dataset.action = op;
+    control.dataset.focus = focus;
+    control.setAttribute("aria-label", target + "の" + label);
+    control.setAttribute("aria-pressed", String(pressed));
+    return control;
   }
-  if (sentence?.status.startsWith("skip_") || doc.skipped) {
-    box.append(button(existing === "unskip" ? "スキップ解除を取消" : "スキップ解除", () => {
-      record(scope, existing === "unskip" ? null : {op: "unskip", ...data});
-      draw();
-    }));
-  }
+
+  box.append(
+    toggle("⏭︎", "スキップ", skipAction, originallySkipped ? existing !== "unskip" : existing === "skip", skipOp),
+    toggle("⊘", "除外", "除外", existing === "exclude", "exclude"),
+  );
   return box;
 }
 
@@ -1050,6 +1062,12 @@ function restorePreview() {
 function configure() {
   let stored;
   try { stored = JSON.parse(localStorage.getItem(escapedKey + "-display")); } catch { stored = null; }
+  for (const status of ["skipped", "excluded"]) {
+    const previous = stored?.["show-" + status];
+    if (stored?.["hide-" + status] === undefined && typeof previous === "boolean") {
+      stored["hide-" + status] = !previous;
+    }
+  }
   for (const id of controls) {
     const node = $(id);
     if (stored?.[id] !== undefined) {
@@ -1058,7 +1076,7 @@ function configure() {
     }
     node.addEventListener("input", () => {
       settings();
-      if (id === "show-excluded") draw();
+      if (id === "hide-excluded") draw();
     });
   }
   settings();
