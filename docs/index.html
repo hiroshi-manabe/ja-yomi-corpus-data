@@ -6,7 +6,7 @@
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
   <link rel="stylesheet" href="style.css?v=dictionary-preflight">
-  <script type="module" src="review.js?v=manual-skip-style"></script>
+  <script type="module" src="review.js?v=submission-receipts"></script>
 </head>
 <body>
   <header class="masthead">
@@ -95,7 +95,8 @@
     </details>
     <dialog id="submission-result" aria-labelledby="submission-result-title">
       <h2 id="submission-result-title">GitHub にイシューを提出できましたか？</h2>
-      <p>提出できなかった場合は、保存した本文で再試行できます。提出済みにすると、このブラウザーに保存した本文と非公開コメントを削除します。</p>
+      <p id="submission-scope"></p>
+      <p>提出できなかった場合は、保存した本文で再試行できます。提出済みにすると、取り込みが終わるまでこのブラウザーで対象文書を選び直せません。</p>
       <p id="submission-stale" hidden>対象が更新されたため、この下書きは再提出できません。本文は引き続き確認できます。</p>
       <p id="submission-error" role="alert" hidden></p>
       <form method="dialog" class="actions">

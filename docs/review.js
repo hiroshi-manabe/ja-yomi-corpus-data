@@ -1,5 +1,5 @@
 import {hiragana, katakana, matches, parseUnits, printUnits, splitReading, surfaceText, validReading} from "./syntax.js";
-import {candidateKey, dictionaryVotes, freezeDictionaryVotes, openSessionStore, prepareSubmission, staleDocuments} from "./review-sessions.js?v=frozen-votes";
+import {candidateKey, dictionaryVotes, freezeDictionaryVotes, openSessionStore, prepareSubmission, reconcileSubmissions, staleDocuments, submissionReservation} from "./review-sessions.js?v=submission-receipts";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -21,6 +21,8 @@ const showAllDocuments = new Set();
 let sessionStore, sessions = [], activeSession, preparedId, pendingNavigation, positionTimer, reviewLoaded = false;
 let selectedDictionaryVotes = new Map();
 let historyOpen = false, historyPreparing = false;
+let issueVisit, refreshingSubmissions = false;
+const issueVisitKey = escapedKey + "-issue-visit:" + new URL("./", import.meta.url).pathname;
 const historyIssueFormat = "ja-yomi-dictionary-history-issue-v1";
 
 function element(tag, text, className) {
@@ -131,10 +133,7 @@ function storedEdits(session) {
 }
 
 function reserved(number) {
-  return sessions.find(session => session.id !== activeSession?.id &&
-    session.docs.some(doc => doc.number === number &&
-      (session.phase !== "prepared" || index.documents.some(current =>
-        current.number === number && current.revision === doc.revision))));
+  return submissionReservation(sessions, index, number, activeSession?.id);
 }
 
 function canEdit() {
@@ -166,7 +165,7 @@ function renderWorkControls() {
   $("submit").disabled = !reviewLoaded || !canEdit() || (mode === "completed" && !edits.size);
   if (stale.length) notice("文書 " + stale.map(displayNumber).join("、") + " が更新されました。この作業の編集と提出は停止しています。");
   else if (!sessionStore?.writable) notice("このタブはプレビュー専用です。作業は先に開いたタブで続けてください。");
-  else if (overlap) notice("中断中またはイシュー準備済みの文書を選択から外してください。");
+  else if (overlap) notice("別の作業で確保中か、イシューの取り込み待ちの文書を選択から外してください。");
 }
 
 function renderSavedSessions() {
@@ -174,24 +173,33 @@ function renderSavedSessions() {
   $("saved-sessions").hidden = !saved.length;
   $("session-list").replaceChildren(...saved.map(session => {
     const row = element("li", undefined, "toolbar");
-    const prepared = session.phase === "prepared";
-    const stale = staleDocuments(session, index);
+    const prepared = session.phase === "prepared" || session.phase === "rejected";
+    const submitted = session.phase === "submitted";
+    const stale = submitted ? [] : staleDocuments(session, index);
     const history = session.payload?.format === historyIssueFormat;
-    const name = history ? "イシュー準備済み · 辞書登録履歴" :
-      (prepared ? "イシュー準備済み" : session.phase === "active" ? "作業中" : "中断中") +
-      " · 文書 " + selectionDescription(session.docs);
+    const phase = {prepared: "イシュー準備済み", submitted: "提出済み · 取り込み待ち",
+                   rejected: "イシューを取り込めませんでした", active: "作業中", paused: "中断中"}[session.phase];
+    const name = phase + (history ? " · 辞書登録履歴" : " · 文書 " + selectionDescription(session.docs));
     const label = element("div", name, "session-label");
-    if (history && staleIssue(session)) label.append(element("small", "辞書の状態が更新されました"));
+    if (session.receipt?.reason) label.append(element("small", session.receipt.reason));
+    if (history && !submitted && staleIssue(session)) label.append(element("small", "辞書の状態が更新されました"));
     if (stale.length) label.append(element("small", "更新あり · 文書 " + stale.map(displayNumber).join("、")));
     const actions = element("div", undefined, "actions");
-    const action = button(prepared ? "イシュー本文を表示" : "再開", () => {
-      if (prepared) reopenPreparedIssue(session);
-      else navigateSelection(() => resumeWork(session.id));
-    });
-    action.disabled = !sessionStore.writable;
-    const discard = button("破棄", () => discardSavedWork(session));
-    discard.disabled = !sessionStore.writable;
-    actions.append(action, discard);
+    if (!submitted) {
+      const action = button(prepared ? "イシュー本文を表示" : "再開", () => {
+        if (prepared) reopenPreparedIssue(session.id);
+        else navigateSelection(() => resumeWork(session.id));
+      });
+      action.disabled = !sessionStore.writable;
+      const discard = button("破棄", () => discardSavedWork(session));
+      discard.disabled = !sessionStore.writable;
+      actions.append(action, discard);
+      if (session.phase === "rejected" && !staleIssue(session)) {
+        const retry = button("再提出を準備", () => reopenPreparedIssue(session.id, {retry: true}));
+        retry.disabled = !sessionStore.writable;
+        actions.prepend(retry);
+      }
+    }
     row.append(label, actions);
     return row;
   }));
@@ -239,7 +247,8 @@ function renderDictionaryFindings(findings) {
 function renderDictionaryHistory(focus) {
   const entries = index.dictionary_history ?? [];
   const drafts = new Map(currentHistoryActions(preferences.dictionaryDraft ?? []).map(action => [action.id, action]));
-  const prepared = sessions.flatMap(session => session.payload?.dictionary_actions ?? []);
+  const prepared = sessions.filter(session => session.phase === "prepared" || session.phase === "submitted")
+    .flatMap(session => session.payload?.dictionary_actions ?? []);
   const pending = new Map(currentHistoryActions([...prepared, ...(preferences.dictionaryAwaiting ?? [])])
     .map(action => [action.id, action]));
   $("dictionary-history-status").textContent = drafts.size ? drafts.size + " 件の変更を準備中" :
@@ -397,8 +406,10 @@ function renderIndex() {
     if (doc.state === "excluded") node.classList.add("excluded-number");
     const reservation = reserved(doc.number);
     if (reservation) {
+      if (reservation.phase === "submitted" && !selected.has(doc.number)) node.disabled = true;
       node.classList.add("reserved-number");
-      const label = reservation.phase === "prepared" ? "イシュー準備済み" :
+      const label = reservation.phase === "submitted" ? "提出済み · 取り込み待ち" :
+        reservation.phase === "prepared" ? "イシュー準備済み" :
         reservation.phase === "active" ? "作業中" : "中断中の作業";
       node.setAttribute("aria-label", labelNumber + " · " + label);
       node.title += " · " + label;
@@ -1172,6 +1183,39 @@ async function fetchIndex() {
   return response.json();
 }
 
+function clearPreparedIssue() {
+  preparedId = undefined;
+  $("payload-box").hidden = true;
+  $("payload").value = "";
+  if (notesURL) URL.revokeObjectURL(notesURL);
+  notesURL = undefined;
+  $("private-notes").removeAttribute("href");
+  $("issue-link").removeAttribute("href");
+}
+
+function applySubmissionReceipts() {
+  if (!sessionStore?.writable) return false;
+  const next = reconcileSubmissions(sessions, index.submission_receipts);
+  return next !== sessions && writeSessions(next);
+}
+
+async function refreshSubmissions() {
+  if (refreshingSubmissions || document.hidden ||
+      !sessions.some(session => session.phase === "submitted")) return;
+  refreshingSubmissions = true;
+  try {
+    const latest = await fetchIndex();
+    if (!sessions.some(session => session.phase === "submitted" &&
+        latest.submission_receipts?.[session.payload.submission])) return;
+    index = latest;
+    if (applySubmissionReceipts() || !sessionStore.writable) await draw();
+  } catch {
+    // A failed fetch leaves the lock in place until a receipt can be loaded.
+  } finally {
+    refreshingSubmissions = false;
+  }
+}
+
 async function resumeWork(id) {
   try {
     index = await fetchIndex();
@@ -1192,24 +1236,26 @@ function discardSavedWork(session) {
 
 function removeSavedWork(session) {
   if (!writeSessions(sessions.filter(item => item.id !== session.id))) return false;
-  if (preparedId === session.id) {
-    preparedId = undefined;
-    $("payload-box").hidden = true;
-    $("payload").value = "";
-    if (notesURL) URL.revokeObjectURL(notesURL);
-    notesURL = undefined;
-    $("private-notes").removeAttribute("href");
-    $("issue-link").removeAttribute("href");
-  }
+  if (preparedId === session.id) clearPreparedIssue();
   notice();
   draw();
   return true;
 }
 
-async function reopenPreparedIssue(session) {
+async function reopenPreparedIssue(id, {retry = false} = {}) {
   try {
     index = await fetchIndex();
-    if (!sessions.some(item => item.id === session.id)) return;
+    let session = sessions.find(item => item.id === id);
+    if (!session || !["prepared", "rejected"].includes(session.phase)) return;
+    if (retry && session.phase === "rejected" && !staleIssue(session)) {
+      const overlap = session.docs.some(({number}) => activeSession?.docs.some(doc => doc.number === number) ||
+        reserved(number));
+      if (overlap) throw new Error("対象文書は別の作業で確保されています。");
+      const {receipt, ...saved} = session;
+      const retried = {...saved, phase: "prepared", payload: {...saved.payload, submission: crypto.randomUUID()}};
+      if (!replaceSession(retried)) return;
+      session = retried;
+    }
     await draw();
     showPreparedIssue(session);
   } catch (error) { notice(error.message); }
@@ -1344,15 +1390,45 @@ function showPreparedIssue(session, open = false) {
   $("payload-box").open = true;
   const stale = staleIssue(session);
   $("issue-link").href = url;
-  $("issue-link").hidden = stale;
+  $("issue-link").hidden = stale || session.phase !== "prepared";
+  $("issue-submitted").hidden = session.phase !== "prepared";
+  if (session.receipt?.reason) notice(session.receipt.reason);
   if (stale) {
     const message = history ? "辞書の状態が更新されました。保存した本文を確認できます。" :
       "文書 " + staleDocuments(session, index).map(displayNumber).join("、") + " が更新されました。保存した本文を確認できます。";
     if (historyOpen) $("dictionary-history-status").textContent = message;
     else notice(message);
-  } else if (open) {
-    window.open(url, "_blank", "noopener");
+  } else if (open && session.phase === "prepared") {
+    openIssueTab(session, url);
     copyIssueText();
+  }
+}
+
+function trackIssueVisit(visit) {
+  issueVisit = visit;
+  try {
+    if (visit) sessionStorage.setItem(issueVisitKey, JSON.stringify(visit));
+    else sessionStorage.removeItem(issueVisitKey);
+  } catch {}
+}
+
+function openIssueTab(session, url) {
+  trackIssueVisit({id: session.id, away: false});
+  window.open(url, "_blank", "noopener");
+}
+
+function issueTabLeft() {
+  if (issueVisit && !issueVisit.away) trackIssueVisit({...issueVisit, away: true});
+}
+
+function issueTabReturned() {
+  if (document.hidden || !document.hasFocus() || !issueVisit?.away ||
+      document.querySelector("dialog[open]")) return;
+  const session = sessions.find(item => item.id === issueVisit.id && item.phase === "prepared");
+  trackIssueVisit(undefined);
+  if (session) {
+    showPreparedIssue(session);
+    showSubmissionResult();
   }
 }
 
@@ -1362,8 +1438,11 @@ function currentPreparedIssue() {
 
 function showSubmissionResult() {
   const session = currentPreparedIssue();
-  if (!session) return;
+  if (!session || $("submission-result").open) return;
+  if (issueVisit?.id === session.id) trackIssueVisit(undefined);
   const stale = staleIssue(session);
+  $("submission-scope").textContent = session.docs.length
+    ? "文書 " + selectionDescription(session.docs) : "辞書登録履歴";
   $("retry-issue").hidden = stale;
   $("submission-stale").hidden = !stale;
   $("submission-error").hidden = true;
@@ -1469,6 +1548,10 @@ function configure() {
     const position = entries.findIndex(doc => (doc.display_number ?? doc.number) === requested);
     if (position < 0) { $("status").textContent = "この一覧に文書 " + requested + " はありません。"; return; }
     const {number} = entries[position];
+    if (reserved(number)?.phase === "submitted") {
+      notice("この文書はイシューの取り込み待ちです。");
+      return;
+    }
     if (activeSession && selected.has(number)) {
       $("document-" + number)?.scrollIntoView();
       return;
@@ -1502,6 +1585,24 @@ function configure() {
   });
   $("cancel-issue").addEventListener("click", () => $("confirm-issue").close());
   $("copy-payload").addEventListener("click", copyIssueText);
+  $("issue-link").addEventListener("click", () => {
+    const session = currentPreparedIssue();
+    if (session && !staleIssue(session)) trackIssueVisit({id: session.id, away: false});
+  });
+  window.addEventListener("blur", issueTabLeft);
+  window.addEventListener("focus", () => {
+    issueTabReturned();
+    refreshSubmissions();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) issueTabLeft();
+    else {
+      issueTabReturned();
+      refreshSubmissions();
+    }
+  });
+  document.addEventListener("close", issueTabReturned, true);
+  setInterval(refreshSubmissions, 60000);
   $("issue-submitted").addEventListener("click", showSubmissionResult);
   $("retry-issue").addEventListener("click", () => {
     const session = currentPreparedIssue();
@@ -1511,17 +1612,18 @@ function configure() {
   });
   $("confirm-submitted").addEventListener("click", () => {
     const session = currentPreparedIssue();
-    if (!session || removeSavedWork(session)) {
-      if (session?.payload?.format === historyIssueFormat) {
-        const awaiting = [...(preferences.dictionaryAwaiting ?? []), ...session.payload.dictionary_actions];
-        savePreferences({dictionaryAwaiting: currentHistoryActions(awaiting)});
-        if (historyOpen) renderDictionaryHistory();
-      }
-      $("submission-result").close();
-    } else {
+    if (!session) return;
+    const docs = session.docs.filter(doc => Object.hasOwn(session.payload.revisions ?? {}, doc.number));
+    if (!replaceSession({...session, docs, phase: "submitted"})) {
       $("submission-error").textContent = $("session-notice").textContent;
       $("submission-error").hidden = false;
+      return;
     }
+    clearPreparedIssue();
+    $("submission-result").close();
+    applySubmissionReceipts();
+    draw();
+    refreshSubmissions();
   });
   $("reset-search").addEventListener("click", () => navigateSelection(() => {
     showSearch = null;
@@ -1565,7 +1667,12 @@ try {
   sessions = sessionStore.sessions;
   if (sessionStore.writable) activeSession = sessions.find(session => session.phase === "active");
   try { preferences = JSON.parse(localStorage.getItem(previewKey)) ?? {}; } catch {}
+  if (sessionStore.writable) {
+    try { issueVisit = JSON.parse(sessionStorage.getItem(issueVisitKey)); } catch {}
+    applySubmissionReceipts();
+  }
   configure();
+  issueTabReturned();
   if (activeSession) showActiveWork();
   else restorePreview();
   if (preferences.dictionaryHistoryOpen === true) setHistoryOpen(true);

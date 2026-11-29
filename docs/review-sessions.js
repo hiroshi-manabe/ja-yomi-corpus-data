@@ -27,6 +27,23 @@ export async function openSessionStore(onChange) {
   };
 }
 
+export function reconcileSubmissions(sessions, receipts = {}) {
+  const next = [];
+  for (const session of sessions) {
+    const receipt = session.phase === "submitted" ? receipts[session.payload.submission] : undefined;
+    if (receipt?.status === "applied") continue;
+    next.push(receipt?.status === "rejected" ? {...session, phase: "rejected", receipt} : session);
+  }
+  return next.length !== sessions.length || next.some((item, i) => item !== sessions[i]) ? next : sessions;
+}
+
+export function submissionReservation(sessions, index, number, activeId) {
+  return sessions.find(session => session.id !== activeId && session.phase !== "rejected" &&
+    session.docs.some(doc => doc.number === number &&
+      (session.phase !== "prepared" || index.documents.some(current =>
+        current.number === number && current.revision === doc.revision))));
+}
+
 export function staleDocuments(session, index) {
   const revisions = new Map(index.documents.map(doc => [doc.number, doc.revision]));
   return session.docs.filter(doc => revisions.get(doc.number) !== doc.revision).map(doc => doc.number);
