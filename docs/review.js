@@ -13,7 +13,7 @@ const notes = {
 const voiceGroups = "カガ キギ クグ ケゲ コゴ サザ シジ スズ セゼ ソゾ タダ チヂ ツヅ テデ トド ハバパ ヒビピ フブプ ヘベペ ホボポ".split(" ");
 const escapedKey = "ja-yomi-review-v1";
 const previewKey = escapedKey + "-preview:" + new URL("./", import.meta.url).pathname;
-const perPage = 40;
+const perPage = 200;
 let mode = "in-progress", queue = "bulk", page = 0, renderVersion = 0;
 let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
