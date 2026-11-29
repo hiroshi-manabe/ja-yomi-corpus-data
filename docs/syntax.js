@@ -95,6 +95,33 @@ export function splitReading(whole, left, right, words) {
   return found.filter(option => option.score === best);
 }
 
+export function allocateRangeReadings(surfaces, reference, words) {
+  const joined = reference.map(unit => unit.reading || "").join("");
+  const memo = new Map();
+  function solve(i, offset) {
+    if (i === surfaces.length) return offset === joined.length ? {score: 0, ways: 1, readings: []} : null;
+    const key = i + ":" + offset;
+    if (memo.has(key)) return memo.get(key);
+    const surface = surfaces[i];
+    const known = words[surface] ?? words[surface.normalize("NFKC")] ?? [];
+    let best = null;
+    for (let end = offset; end <= joined.length; end++) {
+      const reading = joined.slice(offset, end) || null;
+      if (!validReading({surface, reading}) || (!reading && /[\p{Script=Katakana}\p{Script=Hiragana}ー]/u.test(surface))) continue;
+      const suffix = solve(i + 1, end);
+      if (!suffix) continue;
+      const score = suffix.score + Number(known.includes(reading)) +
+        2 * Number(reference.some(unit => unit.surface === surface && unit.reading === reading));
+      if (!best || score > best.score) best = {score, ways: suffix.ways, readings: [reading, ...suffix.readings]};
+      else if (score === best.score) best.ways += suffix.ways;
+    }
+    memo.set(key, best);
+    return best;
+  }
+  const result = solve(0, 0);
+  return result?.ways === 1 ? result.readings : null;
+}
+
 export function matches(sentence, query) {
   if (sentence.status === "excluded") return false;
   if (!query.includes(" ") && !query.includes("/") && !query.includes("\\")) {

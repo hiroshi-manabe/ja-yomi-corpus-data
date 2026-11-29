@@ -1,4 +1,4 @@
-import {hiragana, katakana, matches, parseUnits, printUnits, splitReading, surfaceText, validReading} from "./syntax.js";
+import {allocateRangeReadings, hiragana, katakana, matches, parseUnits, printUnits, splitReading, surfaceText, validReading} from "./syntax.js?v=detail-ranges";
 import {candidateKey, dictionaryVotes, freezeDictionaryVotes, openSessionStore, prepareSubmission, reconcileSubmissions, staleDocuments, submissionReservation} from "./review-sessions.js?v=submission-receipts";
 
 const $ = id => document.getElementById(id);
@@ -509,6 +509,14 @@ function readingChoice(doc, sentence, unit, indexAt) {
   const choices = unit.choices.map(choice => choice.reading);
   function change(reading) {
     if (priorKey !== key) edits.delete(priorKey);
+    if (reading !== null && existing?.op === "clear") {
+      for (const [affected, op] of edits) {
+        if (op.doc !== doc.number || op.sentence !== sentence.number || op.op !== "clear" || !op.include ||
+            unit.start >= op.include[1] || unit.end <= op.include[0]) continue;
+        const {include, ...clear} = op;
+        edits.set(affected, clear);
+      }
+    }
     if (reading !== null && reading === unit.reading) record(key, null);
     else record(key, {op: reading === null ? "clear" : "reading", doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, reading,
@@ -555,6 +563,7 @@ function alwaysHighlightReading(unit) {
 
 function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const box = element("span", undefined, "unit");
+  box.reviewUnit = unit;
   const chars = [...unit.surface];
   function appendSurface(container, start, end) {
     let cursor = start;
@@ -840,6 +849,160 @@ function restoredSentence(sentence) {
     sentence.restorable?.status ?? (sentence.units ? "draft" : "boundary_review")};
 }
 
+function bulkClearedRanges(doc, sentence, units) {
+  const key = doc.number + ":" + sentence.number + ":";
+  const bySpan = new Map(units.map((u, i) => [u.start + ":" + u.end, i]));
+  const groups = [];
+  for (const [editKey, op] of edits) {
+    if (!editKey.startsWith(key) || op.op !== "clear") continue;
+    const i = bySpan.get(op.span.join(":"));
+    if (i === undefined || (op.layout && JSON.stringify(units[i].layout) !== JSON.stringify(op.layout))) continue;
+    if (!op.layout && units[i].layout?.choice != null) continue;
+    const [lo, hi] = op.include ?? op.span;
+    const first = units.findIndex(u => u.start === lo), last = units.findIndex(u => u.end === hi);
+    groups.push({first: first < 0 ? i : first, last: last < 0 ? i : last, members: [{editKey, op, i}]});
+  }
+  const merged = [];
+  for (const group of groups.sort((a, b) => a.first - b.first)) {
+    const last = merged.at(-1);
+    if (last && group.first <= last.last + 1) {
+      last.last = Math.max(last.last, group.last);
+      last.members.push(...group.members);
+    } else merged.push(group);
+  }
+  const box = element("div", undefined, "range-actions");
+  for (const group of merged) {
+    const {first, last, members} = group;
+    const line = element("div", undefined, "actions");
+    line.append(element("span", "詳細処理の範囲 " + surfaceText(units.slice(first, last + 1))));
+    const kana = unit => unit && !unit.target && unit.reading && /^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface);
+    const setBounds = (left, right) => {
+      for (const {editKey, op} of members) {
+        edits.set(editKey, {...op, include: [units[left].start, units[right].end]});
+      }
+      rememberWork();
+      draw();
+    };
+    if (kana(units[first-1])) line.append(button("← かなを足す", () => setBounds(first-1, last)));
+    if (kana(units[last+1])) line.append(button("かなを足す →", () => setBounds(first, last+1)));
+    if (members.some(({op}) => op.include)) {
+      line.append(button("追加を取り消す", () => {
+        for (const {editKey, op} of members) {
+          const {include, ...clear} = op;
+          edits.set(editKey, clear);
+        }
+        rememberWork();
+        draw();
+      }));
+    }
+    box.append(line);
+  }
+  return box;
+}
+
+function detailComment(doc, sentence) {
+  const key = doc.number + ":" + sentence.number + ":review-comment";
+  const label = element("label", "再調査へのコメント ", "review-comment");
+  const field = element("textarea");
+  field.rows = 2;
+  field.maxLength = 2000;
+  field.value = edits.get(key)?.comment ?? "";
+  field.setAttribute("aria-label", "文 " + sentence.number + " の再調査へのコメント");
+  field.addEventListener("input", () => {
+    const comment = field.value.trim();
+    record(key, comment ? {op: "review_comment", doc: doc.number, sentence: sentence.number, comment} : null);
+  });
+  label.append(field, element("small", "提出時に非公開コメント用ファイルも保存してください。"));
+  return label;
+}
+
+function detailRangeEditor(doc, sentence, span) {
+  const key = doc.number + ":" + sentence.number + ":" + span[0] + ":review-range";
+  const saved = edits.get(key);
+  const box = element("div", undefined, "detail-range");
+  const original = sentence.units.filter(u => span[0] <= u.start && u.end <= span[1])
+    .map(({surface, reading}) => ({surface, reading}));
+  const chars = [...sentence.text].slice(...span);
+  if (!original.length || surfaceText(original) !== chars.join("")) return box;
+  const status = element("p", undefined, "warning");
+  status.setAttribute("role", "status");
+  const rows = element("div", undefined, "range-readings");
+  const markers = element("div", undefined, "range-markers");
+  let draft = editors.get(key);
+  const start = button("範囲の区切りと読みを編集", () => {
+    const units = structuredClone(saved?.units ?? original);
+    draft = {units, reference: structuredClone(units)};
+    editors.set(key, draft);
+    rememberWork();
+    render();
+  });
+  const actions = element("div", undefined, "actions");
+  function render() {
+    box.replaceChildren();
+    if (!draft) {
+      if (saved?.units) box.append(element("output", printUnits(saved.units)));
+      box.append(start);
+      return;
+    }
+    markers.replaceChildren();
+    rows.replaceChildren();
+    actions.replaceChildren();
+    const cuts = new Set();
+    let offset = 0;
+    for (const unit of draft.units.slice(0,-1)) {
+      offset += [...unit.surface].length;
+      cuts.add(offset);
+    }
+    for (const [i, char] of chars.entries()) {
+      markers.append(element("span", char));
+      if (i === chars.length-1) continue;
+      const at = i + 1;
+      const marker = button(cuts.has(at) ? "/" : "=", () => {
+        if (draft.units.every(validReading)) draft.reference = structuredClone(draft.units);
+        if (!cuts.delete(at)) cuts.add(at);
+        const edges = [0, ...[...cuts].sort((a,b) => a-b), chars.length];
+        const surfaces = edges.slice(0,-1).map((start,j) => chars.slice(start,edges[j+1]).join(""));
+        const values = allocateRangeReadings(surfaces, draft.reference, doc.split_readings ?? {});
+        draft.units = surfaces.map((surface,j) => ({surface,
+          reading: values ? values[j] : draft.reference.find(unit => unit.surface === surface)?.reading ?? null}));
+        rememberWork();
+        status.textContent = values ? "" : "元の読みを一意に振り分けられません。読みを確認してください。";
+        render();
+        markers.querySelectorAll("button")[i]?.focus();
+      }, char + " と " + chars[i+1] + (cuts.has(at) ? " を結合" : " を分割"));
+      marker.className = "boundary-join-toggle";
+      markers.append(marker);
+    }
+    for (const unit of draft.units) {
+      const label = element("label", unit.surface + " ");
+      const field = element("input");
+      field.value = unit.reading ?? "";
+      field.setAttribute("aria-label", unit.surface + " の読み");
+      field.addEventListener("input", () => {
+        unit.reading = katakana(field.value.trim()) || null;
+        rememberWork();
+      });
+      label.append(field);
+      rows.append(label);
+    }
+    actions.append(button("OK", () => {
+      if (draft.units.some(unit => (unit.reading && !/^[ァ-ヺー]+$/u.test(unit.reading)) || !validReading(unit))) {
+        status.textContent = "読みを確認してください。";
+        return;
+      }
+      const units = draft.units;
+      editors.delete(key);
+      record(key, printUnits(units) === printUnits(original) ? null :
+        {op: "replace_range", doc: doc.number, sentence: sentence.number, span, units});
+      draw();
+    }), button("キャンセル", () => { editors.delete(key); rememberWork(); draw(); }));
+    box.append(markers, rows, element("small", "元の読み " + draft.reference.map(unit => unit.reading ?? "").join("")),
+      status, actions);
+  }
+  render();
+  return box;
+}
+
 function editorView(doc, sentence, detail) {
   const key = doc.number + ":" + sentence.number + ":line";
   const state = editors.get(key);
@@ -999,7 +1162,7 @@ function renderDocument(doc) {
     if (tentative && (sentence.units || completed)) text.classList.add("boundary-guide");
     const actions = editing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
-    if (annotationEditing && !pendingLayoutEdit && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
+    if (annotationEditing && !detail && !pendingLayoutEdit && (doc.state === "completed" || sentence.status === "boundary_review")) {
       const key = doc.number + ":" + sentence.number + ":line";
       actions.prepend(button("⚒", () => {
         const tentative = sentence.tentative_boundary?.units.map(([, , surface]) => ({surface}));
@@ -1011,7 +1174,7 @@ function renderDocument(doc) {
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
     const footnotes = [];
-    const readingEditing = annotationEditing && !(hasLayout && (editors.has(editKey) || edits.has(editKey)));
+    const readingEditing = annotationEditing && !detail && !(hasLayout && (editors.has(editKey) || edits.has(editKey)));
     if (sentence.units && tentative && !completed) {
       text.append(renderBoundaryReadings(doc, sentence, readingEditing, footnotes));
     } else if (sentence.units) {
@@ -1050,11 +1213,22 @@ function renderDocument(doc) {
       }
       row.append(entries);
     }
-    if (detail) for (const item of sentence.detail) {
-      if (item.web_search && footnotes.some(note =>
-        note.note_ja === item.note_ja && note.span[0] === item.span?.[0] && note.span[1] === item.span?.[1])) continue;
-      const span = item.span ? [...sentence.text].slice(...item.span).join("") + " · " : "";
-      row.append(element("p", span + item.note_ja + (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
+    if (detail) {
+      for (const [i, item] of sentence.detail.entries()) {
+        const duplicate = item.web_search && footnotes.some(note =>
+          note.note_ja === item.note_ja && note.span[0] === item.span?.[0] && note.span[1] === item.span?.[1]);
+        const span = item.span ? [...sentence.text].slice(...item.span).join("") : "";
+        if (item.sources?.length) row.append(renderReadingSource({...item, mark: span,
+          id: "detail-source-" + sentence.number + "-" + i}));
+        else if (!duplicate) row.append(element("p", (span ? span + " · " : "") + item.note_ja +
+          (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
+        if (annotationEditing && item.span) row.append(detailRangeEditor(doc, sentence, item.span));
+      }
+      if (annotationEditing) row.append(detailComment(doc, sentence));
+    } else if (annotationEditing && !completed) {
+      const ranges = bulkClearedRanges(doc, sentence,
+        [...text.querySelectorAll(".unit")].map(node => node.reviewUnit).filter(Boolean));
+      if (ranges.childElementCount) row.append(ranges);
     }
     if (editing && (editors.has(editKey) || edits.get(editKey)?.units)) row.append(editorView(doc, sentence, detail));
     section.append(row);

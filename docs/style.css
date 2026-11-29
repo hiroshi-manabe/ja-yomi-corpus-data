@@ -219,3 +219,9 @@ a { color: var(--accent); }
   .sentence-note, .dictionary-notes, .editor { margin-left: 30px; }
   .numbers { max-height: 94px; }
 }
+
+.review-comment { display: grid; gap: .25rem; max-width: 34rem; margin: .5rem 0; }
+.review-comment textarea { width: 100%; }
+.detail-range, .range-actions { margin: .35rem 0; }
+.range-markers, .range-readings { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
+.range-readings input { width: min(10em, 40vw); }
