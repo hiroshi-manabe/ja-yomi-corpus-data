@@ -25,6 +25,16 @@
           <button data-queue="bulk" aria-pressed="true">一括処理 <span id="bulk-count"></span></button>
           <button data-queue="detail" aria-pressed="false">詳細処理 <span id="detail-count"></span></button>
         </div>
+        <div class="visibility-toggles" role="group" aria-label="表示する状態">
+          <label class="visibility-toggle">
+            <input type="checkbox" id="show-skipped" aria-label="スキップされた文を表示" checked>
+            <span title="スキップされた文の表示を切り替え"><span class="visibility-icon" aria-hidden="true">⏭︎</span> スキップ</span>
+          </label>
+          <label class="visibility-toggle excluded-toggle">
+            <input type="checkbox" id="show-excluded" aria-label="除外された文・文書を表示" checked>
+            <span title="除外された文・文書の表示を切り替え"><span class="visibility-icon" aria-hidden="true">⊘</span> 除外</span>
+          </label>
+        </div>
         <details id="display">
           <summary>表示設定</summary>
           <div class="settings">

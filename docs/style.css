@@ -4,6 +4,11 @@
   --sheet: #fffefa;
   --ink: #222b27;
   --muted: #535e57;
+  --skip-ink: #6b746b;
+  --skip-sheet: #faf9f4;
+  --exclusion-ink: #823a39;
+  --exclusion-line: #dfb9b4;
+  --exclusion-sheet: #faeeec;
   --line: #d9ded5;
   --accent: #235745;
   --accent-soft: #e8f0e9;
@@ -31,6 +36,20 @@ nav, .tabs { display: flex; gap: 5px; align-items: center; }
 .settings label { display: flex; align-items: center; gap: 5px; }
 details summary { cursor: pointer; color: var(--accent); }
 #display[open] { flex: 1 0 100%; }
+.visibility-toggles { display: flex; flex-wrap: wrap; gap: 5px; }
+.visibility-toggle { position: relative; cursor: pointer; font-size: .86rem; }
+.visibility-toggle input { position: absolute; opacity: 0; }
+.visibility-toggle > span {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 2px 9px;
+  color: var(--muted); border: 1px dashed var(--line); border-radius: 5px;
+}
+.visibility-toggle input:checked + span { color: var(--skip-ink); background: var(--skip-sheet); border-style: solid; }
+.excluded-toggle input:checked + span {
+  color: var(--exclusion-ink); background: var(--exclusion-sheet); border-color: var(--exclusion-line);
+}
+.visibility-toggle:hover > span { border-color: currentColor; }
+.visibility-toggle input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.visibility-icon { font-size: 1.1rem; line-height: 1; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button, select, input:not([type=checkbox], [type=range]) {
   background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; min-height: 34px; padding: 2px 9px;
@@ -46,7 +65,8 @@ input[type=number] { width: 5em; }
 input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .numbers { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; max-height: 124px; overflow: auto; padding: 3px; }
 .numbers button { width: 47px; font-variant-numeric: tabular-nums; }
-.numbers button.excluded-number { border-style: dashed; color: var(--muted); }
+.numbers button.excluded-number { border-style: dashed; color: var(--exclusion-ink); border-color: var(--exclusion-line); }
+.numbers button.excluded-number[aria-pressed=true] { background: var(--exclusion-sheet); border-color: var(--exclusion-ink); }
 .numbers button.reserved-number { border-bottom: 3px dotted var(--focus); }
 .submission { padding: 8px 1px; color: var(--muted); }
 .submission p { margin: 0; }
@@ -99,11 +119,16 @@ rt { font-size: .49em; user-select: none; }
 .reading-review { text-decoration: underline dotted; text-underline-offset: .17em; }
 .edited { background: var(--accent-soft); }
 .cleared { border-bottom: 2px dashed var(--focus); }
-.skipped .text { color: var(--muted); }
+.sentence.skipped:not(.search-hit) { background: var(--skip-sheet); }
+.skipped .text, .skipped .id, .skipped .sentence-note { color: var(--skip-ink); }
+.excluded-document { border-color: var(--exclusion-line); }
+#reader .excluded-document > header, .excluded-placeholder { color: var(--exclusion-ink); background: var(--exclusion-sheet); }
 .excluded-placeholder {
-  margin: 0; padding: 9px 16px; color: var(--muted);
-  border-bottom: 1px dashed var(--line); font-size: .86rem;
+  margin: 0; padding: 9px 16px;
+  border-bottom: 1px dashed var(--exclusion-line); font-size: .86rem;
 }
+#reader.hide-skipped .skipped,
+#reader.hide-excluded :is(.excluded-document, .excluded-placeholder) { display: none; }
 .excluded-placeholder:last-child { border-bottom: 0; }
 .sentence-note, .editor { margin: 2px 0 7px 45px; }
 .dictionary-notes { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 2px 45px; padding: 0; list-style: none; }

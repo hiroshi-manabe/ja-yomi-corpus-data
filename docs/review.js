@@ -3,7 +3,7 @@ import {openSessionStore, prepareSubmission, staleDocuments} from "./review-sess
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
-const controls = ["size", "font", "scale", "spaces", "highlight", "changed"];
+const controls = ["size", "font", "scale", "spaces", "highlight", "changed", "show-skipped", "show-excluded"];
 const notes = {
   skip_alphabet: "スキップ（英字など）",
   skip_source: "スキップ（原文）",
@@ -42,9 +42,10 @@ function groupText(text) {
   return fragment;
 }
 
-function activeEntries() {
+function activeEntries({includeHiddenExcluded = false} = {}) {
   const state = mode === "completed" ? "completed" : queue;
-  const active = index.documents.filter(doc => doc.state === state || (state === "bulk" && doc.state === "excluded"));
+  const active = index.documents.filter(doc => doc.state === state ||
+    (state === "bulk" && doc.state === "excluded" && (includeHiddenExcluded || $("show-excluded").checked)));
   return showSearch ? active.filter(doc => showSearch.has(doc.number)) : active;
 }
 
@@ -193,6 +194,8 @@ function settings() {
   reader.style.setProperty("--nonkana", values.scale);
   reader.classList.toggle("spaces", values.spaces);
   reader.classList.toggle("highlight", values.highlight);
+  reader.classList.toggle("hide-skipped", !values["show-skipped"]);
+  reader.classList.toggle("hide-excluded", !values["show-excluded"]);
 }
 
 function renderIndex() {
@@ -225,7 +228,7 @@ function renderIndex() {
   $("page-number").textContent = (page + 1) + " / " + pages;
   $("prev-page").disabled = page === 0;
   $("next-page").disabled = page >= pages - 1;
-  $("selection-count").textContent = selected.size + " 件選択";
+  $("selection-count").textContent = entries.filter(doc => selected.has(doc.number)).length + " 件選択";
   $("bulk-count").textContent = index.documents.filter(doc => doc.state === "bulk").length;
   $("detail-count").textContent = index.documents.filter(doc => doc.state === "detail").length;
 }
@@ -447,6 +450,7 @@ function renderDocument(doc) {
   header.append(element("h2", "文書 " + doc.number));
   section.append(header);
   if (doc.state === "excluded") {
+    section.classList.add("excluded-document");
     section.append(element("p", "この文書は除外されました。", "excluded-placeholder"));
     return section;
   }
@@ -804,7 +808,7 @@ function restorePreview() {
     preferences.queue === "detail" ? "detail" : "bulk");
   page = Number.isInteger(preferences.page) ? Math.max(0, preferences.page) : 0;
   const savedSelection = new Set(Array.isArray(preferences.selected) ? preferences.selected : []);
-  for (const doc of activeEntries()) if (savedSelection.has(doc.number)) selected.add(doc.number);
+  for (const doc of activeEntries({includeHiddenExcluded: true})) if (savedSelection.has(doc.number)) selected.add(doc.number);
   if (mode === "completed" && typeof preferences.searchQuery === "string" && preferences.searchQuery) {
     $("query").value = preferences.searchQuery;
     searchCompleted(preferences.searchQuery, {restore: true});
@@ -822,7 +826,10 @@ function configure() {
       if (node.type === "checkbox") node.checked = stored[id];
       else node.value = stored[id];
     }
-    node.addEventListener("input", () => { settings(); if (id === "changed") draw(); });
+    node.addEventListener("input", () => {
+      settings();
+      if (id === "changed" || id === "show-excluded") draw();
+    });
   }
   settings();
   $("display").open = preferences.displayOpen === true;
