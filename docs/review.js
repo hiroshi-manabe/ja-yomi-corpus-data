@@ -931,20 +931,26 @@ function detailRangeEditor(doc, sentence, span) {
   const baseline = saved?.units ?? original;
   const units = structuredClone(baseline);
   const draft = editors.get(key) ?? {units, reference: structuredClone(units)};
-  const actions = element("div", undefined, "actions");
-  function rememberDraft() {
-    const changed = printUnits(draft.units) !== printUnits(baseline);
-    if (changed) editors.set(key, draft);
-    else editors.delete(key);
-    actions.hidden = !changed;
-    rememberWork();
+  const validUnits = () => draft.units.every(unit =>
+    (!unit.reading || /^[ァ-ヺー]+$/u.test(unit.reading)) && validReading(unit));
+  function saveRange(warning = "") {
+    draft.warning = warning || (validUnits() ? "" : "読みを確認してください。");
+    status.textContent = draft.warning;
+    if (draft.warning) {
+      editors.set(key, draft);
+      rememberWork();
+    } else {
+      editors.delete(key);
+      record(key, printUnits(draft.units) === printUnits(original) ? null : {
+        op: "replace_range", doc: doc.number, sentence: sentence.number, span, units: structuredClone(draft.units)
+      });
+    }
   }
   function render() {
     box.replaceChildren();
     markers.replaceChildren();
     rows.replaceChildren();
-    actions.replaceChildren();
-    actions.hidden = !editors.has(key);
+    status.textContent = draft.warning ?? "";
     const cuts = new Set();
     let offset = 0;
     for (const unit of draft.units.slice(0,-1)) {
@@ -956,15 +962,14 @@ function detailRangeEditor(doc, sentence, span) {
       if (i === chars.length-1) continue;
       const at = i + 1;
       const marker = button(cuts.has(at) ? "/" : "=", () => {
-        if (draft.units.every(validReading)) draft.reference = structuredClone(draft.units);
+        if (!draft.warning && validUnits()) draft.reference = structuredClone(draft.units);
         if (!cuts.delete(at)) cuts.add(at);
         const edges = [0, ...[...cuts].sort((a,b) => a-b), chars.length];
         const surfaces = edges.slice(0,-1).map((start,j) => chars.slice(start,edges[j+1]).join(""));
         const values = allocateRangeReadings(surfaces, draft.reference, doc.split_readings ?? {});
         draft.units = surfaces.map((surface,j) => ({surface,
           reading: values ? values[j] : draft.reference.find(unit => unit.surface === surface)?.reading ?? null}));
-        rememberDraft();
-        status.textContent = values ? "" : "元の読みを一意に振り分けられません。読みを確認してください。";
+        saveRange(values ? "" : "元の読みを一意に振り分けられません。読みを確認してください。");
         render();
         markers.querySelectorAll("button")[i]?.focus();
       }, char + " と " + chars[i+1] + (cuts.has(at) ? " を結合" : " を分割"));
@@ -978,24 +983,13 @@ function detailRangeEditor(doc, sentence, span) {
       field.setAttribute("aria-label", unit.surface + " の読み");
       field.addEventListener("input", () => {
         unit.reading = katakana(field.value.trim()) || null;
-        rememberDraft();
+        saveRange();
       });
       label.append(field);
       rows.append(label);
     }
-    actions.append(button("OK", () => {
-      if (draft.units.some(unit => (unit.reading && !/^[ァ-ヺー]+$/u.test(unit.reading)) || !validReading(unit))) {
-        status.textContent = "読みを確認してください。";
-        return;
-      }
-      const units = draft.units;
-      editors.delete(key);
-      record(key, printUnits(units) === printUnits(original) ? null :
-        {op: "replace_range", doc: doc.number, sentence: sentence.number, span, units});
-      draw();
-    }), button("キャンセル", () => { editors.delete(key); rememberWork(); draw(); }));
     box.append(markers, rows, element("small", "元の読み " + draft.reference.map(unit => unit.reading ?? "").join("")),
-      status, actions);
+      status);
   }
   render();
   return box;
@@ -1468,8 +1462,11 @@ async function prepareIssue(event) {
   if (!reviewLoaded || !canEdit()) return;
   const chosen = selectedForIssue();
   if (!chosen.size) return;
-  if ([...editors.keys()].some(key => chosen.has(Number(key.split(":")[0])))) {
-    $("issue-error").textContent = "提出する文書の編集中の欄を確定するか、キャンセルしてください。";
+  const unfinished = [...editors.keys()].filter(key => chosen.has(Number(key.split(":")[0])));
+  if (unfinished.length) {
+    $("issue-error").textContent = unfinished.some(key => key.endsWith(":review-range"))
+      ? "提出する文書で、範囲の読みを確認してください。"
+      : "提出する文書の編集中の欄を確定するか、キャンセルしてください。";
     return;
   }
   const session = activeSession;
