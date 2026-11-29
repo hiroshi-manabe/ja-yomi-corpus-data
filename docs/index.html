@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=comment-mode">
-  <script type="module" src="review.js?v=comment-mode"></script>
+  <link rel="stylesheet" href="style.css?v=whole-review-session">
+  <script type="module" src="review.js?v=whole-review-session"></script>
 </head>
 <body>
   <header class="masthead">
@@ -112,19 +112,6 @@
         <button value="keep" autofocus>続ける</button>
         <button value="pause">作業を中断</button>
         <button value="discard">破棄して変更</button>
-      </form>
-    </dialog>
-    <dialog id="confirm-issue" aria-labelledby="confirm-issue-title">
-      <h2 id="confirm-issue-title">提出する文書を選択</h2>
-      <form id="issue-selection">
-        <p>確認を終えた文書を選んでください。修正がなくても提出できます。</p>
-        <button id="select-all-issue-docs" type="button">すべて選択</button>
-        <fieldset id="issue-documents" aria-label="提出する文書"></fieldset>
-        <p id="issue-error" role="alert"></p>
-        <div class="actions">
-          <button id="cancel-issue" type="button">キャンセル</button>
-          <button id="make-issue" class="primary" type="submit" disabled>イシューを準備</button>
-        </div>
       </form>
     </dialog>
     <section id="reader" aria-label="本文" aria-busy="true"></section>

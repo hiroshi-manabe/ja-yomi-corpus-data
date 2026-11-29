@@ -20,7 +20,7 @@ const selected = new Set(), documents = new Map(), edits = new Map(), editors = 
 const showAllDocuments = new Set();
 let sessionStore, sessions = [], activeSession, preparedId, pendingNavigation, positionTimer, reviewLoaded = false;
 let selectedDictionaryVotes = new Map();
-let historyOpen = false, historyPreparing = false;
+let historyOpen = false, historyPreparing = false, issuePreparing = false;
 let issueVisit, refreshingSubmissions = false;
 const issueVisitKey = escapedKey + "-issue-visit:" + new URL("./", import.meta.url).pathname;
 const historyIssueFormat = "ja-yomi-dictionary-history-issue-v1";
@@ -162,7 +162,7 @@ function renderWorkControls() {
   $("start-work").disabled = !sessionStore?.writable || !eligible.length || overlap
     || reader.getAttribute("aria-busy") === "true";
   $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden = !activeSession;
-  $("submit").disabled = !reviewLoaded || !canEdit() || (mode === "completed" && !edits.size);
+  $("submit").disabled = issuePreparing || !reviewLoaded || !canEdit() || (mode === "completed" && !edits.size);
   if (stale.length) notice("文書 " + stale.map(displayNumber).join("、") + " が更新されました。この作業の編集と提出は停止しています。");
   else if (!sessionStore?.writable) notice("このタブはプレビュー専用です。作業は先に開いたタブで続けてください。");
   else if (overlap) notice("別の作業で確保中か、イシューの取り込み待ちの文書を選択から外してください。");
@@ -1462,55 +1462,28 @@ async function reopenPreparedIssue(id, {retry = false} = {}) {
   } catch (error) { notice(error.message); }
 }
 
-async function confirmIssue() {
+async function prepareIssue() {
+  if (issuePreparing || !reviewLoaded || !canEdit()) return;
   const session = activeSession;
-  if (!reviewLoaded || !canEdit()) return;
+  const chosen = new Set(session.docs.map(doc => doc.number));
+  issuePreparing = true;
+  notice();
+  renderWorkControls();
   try {
     index = await fetchIndex();
     if (activeSession?.id !== session.id) return;
-    if (!canEdit()) { draw(); return; }
-    const changedDocs = new Set([...edits.values()].map(op => op.doc));
-    const eligible = session.docs.filter(doc => mode !== "completed" || changedDocs.has(doc.number));
-    const fieldset = $("issue-documents");
-    fieldset.replaceChildren(...eligible.map(doc => {
-      const label = element("label");
-      const choice = element("input");
-      choice.type = "checkbox";
-      choice.value = doc.number;
-      choice.checked = true;
-      label.append(choice, " 文書 " + displayNumber(doc.number) + (changedDocs.has(doc.number) ? " · 修正あり" : ""));
-      return label;
-    }));
-    $("issue-error").textContent = "";
-    $("make-issue").disabled = !eligible.length;
-    $("select-all-issue-docs").hidden = eligible.length < 2;
-    $("confirm-issue").showModal();
-  } catch (error) { notice(error.message); }
-}
-
-function selectedForIssue() {
-  return new Set([...$("issue-documents").querySelectorAll("input:checked")].map(input => Number(input.value)));
-}
-
-async function prepareIssue(event) {
-  event.preventDefault();
-  if (!reviewLoaded || !canEdit()) return;
-  const chosen = selectedForIssue();
-  if (!chosen.size) return;
-  const unfinished = [...editors.keys()].filter(key => {
-    const [doc, sentence] = key.split(":");
-    return chosen.has(Number(doc)) && !edits.has(doc + ":" + sentence + ":review-comment");
-  });
-  if (unfinished.length) {
-    $("issue-error").textContent = unfinished.some(key => key.endsWith(":review-range"))
-      ? "提出する文書で、範囲の読みを確認してください。"
-      : "提出する文書の編集中の欄を確定するか、キャンセルしてください。";
-    return;
-  }
-  const session = activeSession;
-  try {
-    const submitted = mode === "in-progress" ? await Promise.all([...chosen].map(loadDoc)) : [];
-    if (!canEdit() || activeSession.id !== session.id) return;
+    if (!canEdit()) { await draw(); return; }
+    const submitted = session.mode === "in-progress" ? await Promise.all([...chosen].map(loadDoc)) : [];
+    if (!canEdit() || activeSession?.id !== session.id) return;
+    const unfinished = [...editors.keys()].filter(key => {
+      const [doc, sentence] = key.split(":");
+      return chosen.has(Number(doc)) && !edits.has(doc + ":" + sentence + ":review-comment");
+    });
+    if (unfinished.length) {
+      throw new Error(unfinished.some(key => key.endsWith(":review-range"))
+        ? "提出する文書で、範囲の読みを確認してください。"
+        : "提出する文書の編集中の欄を確定するか、キャンセルしてください。");
+    }
     const candidateKeys = new Set(submitted.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed").map(dictionaryKey))));
     const operations = [], layoutReadings = [];
@@ -1548,25 +1521,22 @@ async function prepareIssue(event) {
       const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
       return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction);
     });
-    const submission = prepareSubmission(activeSession, chosen, operations, candidateKeys, votes);
+    const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
     const prepared = {...session, id: crypto.randomUUID(), phase: "prepared", ...submission,
-                      docs: session.docs.filter(doc => chosen.has(doc.number)), edits: [], editors: []};
-    const remaining = {...session, docs: session.docs.filter(doc => !chosen.has(doc.number)),
-                       edits: [...edits].filter(([, op]) => !chosen.has(op.doc)),
-                       editors: [...editors].filter(([key]) => !chosen.has(Number(key.split(":")[0]))),
-                       position: readingPosition()};
+                      docs: session.docs.filter(doc => Object.hasOwn(submission.payload.revisions, doc.number)),
+                      edits: [], editors: []};
     const next = sessions.filter(item => item.id !== session.id);
-    if (remaining.docs.length) next.push(remaining);
     if (!writeSessions([...next, prepared])) return;
-    $("confirm-issue").close();
-    if (activeSession) showActiveWork();
-    else {
-      storedEdits();
-      selected.clear();
-      draw();
-    }
+    storedEdits();
+    selected.clear();
+    draw();
     showPreparedIssue(prepared, true);
-  } catch (error) { $("issue-error").textContent = error.message; }
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    issuePreparing = false;
+    renderWorkControls();
+  }
 }
 
 async function copyIssueText() {
@@ -1783,14 +1753,7 @@ function configure() {
     const choice = event.target.returnValue;
     if (choice === "pause" && leaveWork("paused") || choice === "discard" && leaveWork("discarded")) action?.();
   });
-  $("submit").addEventListener("click", confirmIssue);
-  $("issue-selection").addEventListener("submit", prepareIssue);
-  $("issue-documents").addEventListener("input", () => { $("make-issue").disabled = !selectedForIssue().size; });
-  $("select-all-issue-docs").addEventListener("click", () => {
-    for (const node of $("issue-documents").querySelectorAll("input")) node.checked = true;
-    $("make-issue").disabled = !selectedForIssue().size;
-  });
-  $("cancel-issue").addEventListener("click", () => $("confirm-issue").close());
+  $("submit").addEventListener("click", prepareIssue);
   $("copy-payload").addEventListener("click", copyIssueText);
   $("issue-link").addEventListener("click", () => {
     const session = currentPreparedIssue();
