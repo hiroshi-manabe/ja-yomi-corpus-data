@@ -431,10 +431,10 @@ function setBoundaryJoinToggle(control, joined) {
   control.setAttribute("aria-pressed", String(Boolean(joined)));
 }
 
-function renderTentativeBoundary({units, spans, joins = []}, editing) {
+function renderTentativeBoundary({units, spans, joins = []}, editing, completed) {
   const fragment = document.createDocumentFragment();
   for (const [i, [start, end, surface]] of units.entries()) {
-    if (i) {
+    if (i && !completed) {
       const choice = joins.find(item => item.cut === start);
       if (choice) fragment.append(boundaryJoinToggle(choice.rule, editing));
       else {
@@ -443,8 +443,8 @@ function renderTentativeBoundary({units, spans, joins = []}, editing) {
         fragment.append(separator);
       }
     }
-    const unit = element("span", undefined, "tentative-unit");
-    unit.classList.toggle("tentative-target", spans.some(([a, b]) => start < b && a < end));
+    const unit = element("span", undefined, completed ? "unit" : "tentative-unit");
+    if (!completed && spans.some(([a, b]) => start < b && a < end)) unit.classList.add("tentative-target");
     unit.append(groupText(surface));
     fragment.append(unit);
   }
@@ -460,11 +460,6 @@ function renderBoundaryReadings(doc, sentence, editing, footnotes) {
     const left = units[i], right = units[i + 1];
     const rule = choices.get(right?.start);
     if (!rule) {
-      if (!choices.size && i) {
-        const separator = element("span", "｜", "tentative-separator");
-        separator.setAttribute("aria-hidden", "true");
-        fragment.append(separator);
-      }
       const rendered = renderUnit(doc, sentence, left, editing, footnotes);
       if (!choices.size && spans.some(([a, b]) => left.start < b && a < left.end)) {
         rendered.classList.add("tentative-target");
@@ -657,6 +652,8 @@ function renderDocument(doc) {
     const sentence = saved || restoring ?
       {...original, ...saved, status: restoring ? restoredStatus : original.status} : original;
     const annotationStatus = saved?.status ?? sentence.status;
+    const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
+    const completed = doc.state === "completed";
     const annotationEditing = editing && !saved && !restoring;
     if (sentence.status === "excluded") {
       if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
@@ -669,11 +666,12 @@ function renderDocument(doc) {
     row.id = "sentence-" + sentence.number;
     if (showSearch?.get(doc.number)?.has(sentence.number)) row.classList.add("search-hit");
     if (sentence.status.startsWith("skip_")) row.classList.add("skipped");
-    else if (!hasChange && sentence.status !== "boundary_review" && !sentence.detail?.length) row.classList.add("unchanged");
+    else if (!hasChange && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
     const line = element("div", undefined, "line");
     const label = element("a", String(sentence.number), "id");
     label.href = "#sentence-" + sentence.number;
     const text = element("p", undefined, "text");
+    if (tentative && (sentence.units || completed)) text.classList.add("boundary-guide");
     const actions = editing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
     if (annotationEditing && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
@@ -688,12 +686,12 @@ function renderDocument(doc) {
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
     const footnotes = [];
-    if (sentence.units && annotationStatus === "boundary_review" && sentence.tentative_boundary) {
+    if (sentence.units && tentative && !completed) {
       text.append(renderBoundaryReadings(doc, sentence, annotationEditing, footnotes));
     } else if (sentence.units) {
       for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, annotationEditing, footnotes));
-    } else if (annotationStatus === "boundary_review" && sentence.tentative_boundary) {
-      text.append(renderTentativeBoundary(sentence.tentative_boundary, annotationEditing));
+    } else if (tentative) {
+      text.append(renderTentativeBoundary(tentative, annotationEditing, completed));
     } else {
       text.append(groupText(sentence.text));
     }
@@ -701,7 +699,7 @@ function renderDocument(doc) {
     if (actions) line.append(actions);
     row.append(line);
     for (const status of new Set([sentence.status, annotationStatus])) {
-      if (!notes[status]) continue;
+      if (!notes[status] || (completed && status === "boundary_review")) continue;
       const tentative = status === "boundary_review" && sentence.tentative_boundary;
       const qualifier = tentative?.source_recheck === "ok" ? "（原文の再確認では問題なし・暫定の区切り）" :
         tentative ? "（暫定の区切り）" : "";
