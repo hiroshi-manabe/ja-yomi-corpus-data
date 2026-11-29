@@ -393,7 +393,9 @@ function renderIndex() {
   const pages = Math.max(1, Math.ceil(entries.length / perPage));
   page = Math.min(page, pages - 1);
   const visible = paged ? entries.slice(page * perPage, (page + 1) * perPage) : entries;
-  $("numbers").replaceChildren(...visible.map(doc => {
+  const numbers = $("numbers");
+  numbers.classList.toggle("completed-numbers", paged);
+  numbers.replaceChildren(...visible.map(doc => {
     const labelNumber = doc.display_number ?? doc.number;
     const node = button(String(labelNumber), () => {
       const remove = selected.has(doc.number);

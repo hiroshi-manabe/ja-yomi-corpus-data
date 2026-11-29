@@ -52,6 +52,7 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
 input[type=number] { width: 5em; }
 input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .numbers { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; max-height: 124px; overflow: auto; padding: 3px; }
+.numbers.completed-numbers { max-height: none; overflow: visible; }
 .numbers button { width: 47px; font-variant-numeric: tabular-nums; }
 .numbers button.excluded-number { border-style: dashed; color: var(--exclusion-ink); border-color: var(--exclusion-line); }
 .numbers button.excluded-number[aria-pressed=true] { background: var(--exclusion-sheet); border-color: var(--exclusion-ink); }
