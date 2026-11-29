@@ -29,7 +29,7 @@ body { margin: 0; }
 .masthead-content, .toolbar, .selection-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .masthead-content { min-height: 72px; justify-content: space-between; gap: 8px 20px; }
 .wordmark { font: bold clamp(1.28rem, 4vw, 1.7rem)/1.4 var(--mincho); color: var(--ink); text-decoration: none; }
-nav, .tabs { display: flex; gap: 5px; align-items: center; }
+nav, .tabs { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
 .panel { background: var(--sheet); padding: 17px; border: 1px solid var(--line); border-radius: 10px; margin-top: 20px; }
 .toolbar { justify-content: space-between; }
 .selection-tools { margin-top: 12px; }
@@ -176,6 +176,25 @@ rt { font-size: .49em; user-select: none; }
 .dictionary-notes .dictionary-toggle[aria-pressed=false] {
   color: var(--muted); border-style: dashed; text-decoration: line-through;
 }
+.dictionary-notes .dictionary-candidate { padding: 0; background: none; }
+.dictionary-vote-label { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #f8ebd5; }
+.dictionary-vote-label.cancelled { text-decoration: line-through; background: #eeeee6; }
+.dictionary-info { display: inline; margin-inline-start: .45em; }
+.dictionary-info summary { display: inline; list-style: none; }
+.dictionary-info summary::-webkit-details-marker { display: none; }
+.dictionary-info ul { list-style: none; padding: 4px 0; margin: 0; }
+.dictionary-info ul li + li { margin-top: 3px; }
+.dictionary-info p { margin: 0; }
+#dictionary-history-status { margin: 0; }
+#dictionary-history-entries, .dictionary-history-events { list-style: none; margin: 0; padding: 0; }
+#dictionary-history-entries > li { border-top: 1px solid var(--line); padding: 9px 0; }
+#dictionary-history-entries > li:first-child { margin-top: 10px; }
+.dictionary-history-head { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; }
+.dictionary-history-word { font: 650 1.18rem/1.5 var(--mincho); }
+.dictionary-history-meta { color: var(--muted); font-size: .85rem; }
+.dictionary-history-head .scope-toggle { width: 34px; padding: 0; font-size: 1.1rem; }
+.dictionary-history-events { margin-top: 4px; font-size: .85rem; }
+.dictionary-history-events ul { padding-inline-start: 1.4em; }
 .editor { padding: 10px; background: var(--paper); border-radius: 5px; }
 .editor .actions { margin-top: 6px; }
 .editor .warning { color: #853318; }

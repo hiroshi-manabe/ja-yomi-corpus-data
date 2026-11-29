@@ -1,5 +1,5 @@
 import {hiragana, katakana, matches, parseUnits, printUnits, splitReading, surfaceText, validReading} from "./syntax.js";
-import {openSessionStore, prepareSubmission, staleDocuments} from "./review-sessions.js?v=dictionary-review";
+import {candidateKey, dictionaryVotes, freezeDictionaryVotes, openSessionStore, prepareSubmission, staleDocuments} from "./review-sessions.js?v=frozen-votes";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -19,6 +19,9 @@ let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
 const showAllDocuments = new Set();
 let sessionStore, sessions = [], activeSession, preparedId, pendingNavigation, positionTimer, reviewLoaded = false;
+let selectedDictionaryVotes = new Map();
+let historyOpen = false, historyPreparing = false;
+const historyIssueFormat = "ja-yomi-dictionary-history-issue-v1";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -173,9 +176,12 @@ function renderSavedSessions() {
     const row = element("li", undefined, "toolbar");
     const prepared = session.phase === "prepared";
     const stale = staleDocuments(session, index);
-    const name = (prepared ? "イシュー準備済み" : session.phase === "active" ? "作業中" : "中断中") +
+    const history = session.payload?.format === historyIssueFormat;
+    const name = history ? "イシュー準備済み · 辞書登録履歴" :
+      (prepared ? "イシュー準備済み" : session.phase === "active" ? "作業中" : "中断中") +
       " · 文書 " + selectionDescription(session.docs);
     const label = element("div", name, "session-label");
+    if (history && staleIssue(session)) label.append(element("small", "辞書の状態が更新されました"));
     if (stale.length) label.append(element("small", "更新あり · 文書 " + stale.map(displayNumber).join("、")));
     const actions = element("div", undefined, "actions");
     const action = button(prepared ? "イシュー本文を表示" : "再開", () => {
@@ -189,6 +195,119 @@ function renderSavedSessions() {
     row.append(label, actions);
     return row;
   }));
+}
+
+function setHistoryOpen(open) {
+  historyOpen = open;
+  $("dictionary-history").hidden = !open;
+  $("document-picker").hidden = $("document-work-controls").hidden = reader.hidden = open;
+  $("dictionary-history-tab").setAttribute("aria-pressed", String(open));
+  $("in-progress").setAttribute("aria-pressed", String(!open && mode === "in-progress"));
+  $("completed").setAttribute("aria-pressed", String(!open && mode === "completed"));
+  savePreferences({dictionaryHistoryOpen: open});
+  if (open) renderDictionaryHistory();
+}
+
+function currentHistoryActions(actions) {
+  const entries = new Map((index.dictionary_history ?? []).map(entry => [entry.id, entry.revision]));
+  return actions.filter(action => entries.get(action.id) === action.revision);
+}
+
+function staleIssue(session) {
+  const actions = session.payload?.dictionary_actions;
+  return actions ? currentHistoryActions(actions).length !== actions.length : staleDocuments(session, index).length > 0;
+}
+
+function renderDictionaryHistory(focus) {
+  const entries = index.dictionary_history ?? [];
+  const drafts = new Map(currentHistoryActions(preferences.dictionaryDraft ?? []).map(action => [action.id, action]));
+  const prepared = sessions.flatMap(session => session.payload?.dictionary_actions ?? []);
+  const pending = new Map(currentHistoryActions([...prepared, ...(preferences.dictionaryAwaiting ?? [])])
+    .map(action => [action.id, action]));
+  $("dictionary-history-status").textContent = drafts.size ? drafts.size + " 件の変更を準備中" :
+    entries.length ? entries.length + " 件" : "登録履歴はありません。";
+  $("dictionary-issue").disabled = !sessionStore.writable || historyPreparing || !drafts.size;
+  const labels = {registered: "登録", disabled: "無効化", enabled: "再有効化"};
+  $("dictionary-history-entries").replaceChildren(...entries.map(entry => {
+    const item = element("li");
+    const head = element("div", undefined, "dictionary-history-head");
+    const pendingAction = pending.get(entry.id);
+    const requested = drafts.get(entry.id) ?? pendingAction;
+    const disabled = requested?.disabled ?? entry.disabled;
+    const label = disabled ? "再有効化" : "今後の解析で無効化";
+    const toggle = button("⊘", () => {
+      if (historyPreparing) return;
+      if (drafts.has(entry.id)) drafts.delete(entry.id);
+      else drafts.set(entry.id, {id: entry.id, revision: entry.revision, disabled: !entry.disabled});
+      savePreferences({dictionaryDraft: [...drafts.values()]});
+      renderDictionaryHistory(entry.id);
+    }, label);
+    toggle.className = "scope-toggle";
+    toggle.dataset.entry = entry.id;
+    toggle.setAttribute("aria-label", entry.surface + " · " + label);
+    toggle.setAttribute("aria-pressed", String(disabled));
+    toggle.disabled = !sessionStore.writable || historyPreparing || Boolean(pendingAction);
+    const pos = entry.pos.filter(part => part !== "*").join("・");
+    const status = requested ? (requested.disabled ? "無効化" : "再有効化") +
+      (pendingAction ? " · 適用待ち" : " · 未提出") : entry.disabled ? "無効" : "有効";
+    head.append(toggle, element("strong", entry.surface, "dictionary-history-word"),
+      element("span", entry.reading), element("span", pos, "dictionary-history-meta"),
+      element("span", status, "dictionary-history-meta"));
+    item.append(head);
+    const info = element("details", undefined, "dictionary-info");
+    const summary = element("summary", "ⓘ");
+    summary.setAttribute("aria-label", entry.surface + "の登録経緯");
+    const events = element("ul", undefined, "dictionary-history-events");
+    if (entry.events[0]?.action !== "registered") events.append(element("li", "既存の辞書項目 · 登録時の記録なし"));
+    if (entry.forms > 1) events.append(element("li", "活用形を含む " + entry.forms + " 形"));
+    for (const event of entry.events) {
+      const line = element("li", labels[event.action] + " · " + new Date(event.date).toLocaleDateString("ja-JP"));
+      if (event.issue && index.issue_url) {
+        const link = element("a", "イシュー #" + event.issue);
+        link.href = index.issue_url.replace(/\/new$/, "/" + event.issue);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        line.append(" · ", link);
+      }
+      if (event.sources?.length) {
+        const sources = element("ul");
+        for (const source of event.sources) {
+          sources.append(element("li", "文書 " + displayNumber(source.document) + " · 文 " + source.sentence +
+            (source.reason ? " · " + source.reason : "")));
+        }
+        line.append(sources);
+      }
+      events.append(line);
+    }
+    info.append(summary, events);
+    item.append(info);
+    return item;
+  }));
+  if (focus) $("dictionary-history-entries").querySelector('[data-entry="' + CSS.escape(focus) + '"]')?.focus();
+}
+
+async function prepareDictionaryIssue() {
+  const draft = currentHistoryActions(preferences.dictionaryDraft ?? []);
+  if (!sessionStore.writable || historyPreparing || !draft.length) return;
+  historyPreparing = true;
+  renderDictionaryHistory();
+  try {
+    index = await fetchIndex();
+    const dictionaryActions = currentHistoryActions(draft);
+    if (dictionaryActions.length !== draft.length) throw new Error("辞書の状態が更新されました。変更を確認してください。");
+    const payload = {format: historyIssueFormat, submission: crypto.randomUUID(), dictionary_actions: dictionaryActions};
+    const session = {id: crypto.randomUUID(), phase: "prepared", docs: [], payload, privateNotes: {}};
+    if (!writeSessions([...sessions, session])) throw new Error("イシューの下書きを保存できませんでした。");
+    savePreferences({dictionaryDraft: []});
+    historyPreparing = false;
+    renderDictionaryHistory();
+    renderSavedSessions();
+    showPreparedIssue(session, true);
+  } catch (error) {
+    historyPreparing = false;
+    renderDictionaryHistory();
+    $("dictionary-history-status").textContent = error.message;
+  }
 }
 
 function settings() {
@@ -281,6 +400,50 @@ function dictionaryBadge(entry, text, editing) {
   badge.dataset.dictionaryKey = key;
   badge.setAttribute("aria-pressed", String(!activeSession.dictionaryDisabled?.includes(key)));
   return badge;
+}
+
+function votedDictionaryBadge(entry, editing) {
+  const key = candidateKey(entry);
+  const vote = selectedDictionaryVotes.get(key);
+  const defaultEnabled = activeSession?.dictionaryDecisions?.[key]?.enabled ?? vote?.enabled ?? false;
+  const enabled = activeSession?.dictionaryOverrides?.[key] ?? defaultEnabled;
+  const text = "辞書候補 · " + entry.surface + "（" + entry.reading + "）";
+  const toggle = editing && mode === "in-progress" && vote;
+  const badge = toggle ? button(text, () => {
+    if (!canEdit()) return;
+    const overrides = {...activeSession.dictionaryOverrides};
+    const next = !(overrides[key] ?? defaultEnabled);
+    overrides[key] = next;
+    if (!replaceSession({...activeSession, dictionaryOverrides: overrides})) return;
+    for (const copy of reader.querySelectorAll(".dictionary-vote-toggle")) {
+      if (copy.dataset.dictionaryKey === key) copy.setAttribute("aria-pressed", String(next));
+    }
+  }, "辞書への登録を切り替え") : element("span", text, "dictionary-vote-label");
+  if (toggle) {
+    badge.className = "dictionary-toggle dictionary-vote-toggle";
+    badge.dataset.dictionaryKey = key;
+    badge.setAttribute("aria-pressed", String(enabled));
+  } else {
+    badge.classList.toggle("cancelled", !enabled);
+  }
+
+  const info = element("details", undefined, "dictionary-info");
+  const summary = element("summary", "ⓘ");
+  summary.setAttribute("aria-label", entry.surface + "の文書別判断");
+  info.append(summary);
+  const reasons = element("ul");
+  for (const [number, decisions] of vote?.documents ?? []) {
+    const line = element("li");
+    line.append(element("strong", "文書 " + displayNumber(number)));
+    for (const decision of decisions.values()) {
+      const status = decision.proposal ? decision.proposal.pos.filter(item => item !== "*").join("・") :
+        decision.label ? "品詞要確認（" + decision.label + "）" : "見送り";
+      line.append(element("p", status + " · " + [...decision.reasons].join(" / ")));
+    }
+    reasons.append(line);
+  }
+  info.append(reasons);
+  return [badge, info];
 }
 
 function readingChoice(doc, sentence, unit, indexAt) {
@@ -815,6 +978,12 @@ function renderDocument(doc) {
     if (sentence.dictionary?.length) {
       const entries = element("ul", undefined, "dictionary-notes");
       for (const entry of sentence.dictionary) {
+        if (entry.kind === "candidate") {
+          const item = element("li", undefined, "dictionary-candidate");
+          item.append(...votedDictionaryBadge(entry, annotationEditing));
+          entries.append(item);
+          continue;
+        }
         const proposed = entry.kind === "proposed";
         const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
         const item = element("li", undefined, proposed ? "dictionary-proposed" : "dictionary-registered");
@@ -844,11 +1013,16 @@ async function draw(focus) {
   rememberPreview();
   renderWorkControls();
   renderSavedSessions();
+  if (historyOpen) renderDictionaryHistory();
   try {
     const entries = activeSession ? index.documents : activeEntries();
     const chosen = entries.filter(entry => selected.has(entry.number));
     const loaded = await Promise.all(chosen.map(entry => loadDoc(entry.number)));
     if (current !== renderVersion) return;
+    selectedDictionaryVotes = dictionaryVotes(loaded);
+    if (activeSession && mode === "in-progress" && !activeSession.dictionaryDecisions && canEdit()) {
+      replaceSession({...activeSession, dictionaryDecisions: freezeDictionaryVotes(selectedDictionaryVotes, activeSession.docs)});
+    }
     reader.replaceChildren(...loaded.map(renderDocument));
     reviewLoaded = true;
     $("status").textContent = chosen.length ? chosen.length + " 文書を表示中" :
@@ -883,6 +1057,7 @@ function updateMode(next, name = queue) {
 }
 
 function changeMode(next, name = queue) {
+  if (historyOpen) setHistoryOpen(false);
   if (next === mode && name === queue) return;
   navigateSelection(() => {
     updateMode(next, name);
@@ -904,12 +1079,13 @@ function navigateSelection(action) {
 }
 
 function startWork() {
-  if ($("start-work").disabled || activeSession) return;
+  if (!reviewLoaded || $("start-work").disabled || activeSession) return;
   const docs = activeEntries().filter(doc => selected.has(doc.number) &&
     doc.state !== "excluded" && !reserved(doc.number)).map(({number, revision}) => ({number, revision}));
   if (!docs.length) return;
   const session = {id: crypto.randomUUID(), phase: "active", mode, queue, docs, edits: [], editors: [],
                    position: readingPosition()};
+  if (mode === "in-progress") session.dictionaryDecisions = freezeDictionaryVotes(selectedDictionaryVotes, docs);
   if (!writeSessions([...sessions, session])) return;
   notice();
   selected.clear();
@@ -955,12 +1131,16 @@ async function resumeWork(id) {
     index = await fetchIndex();
     if (activeSession) return;
     const session = sessions.find(item => item.id === id && item.phase === "paused");
-    if (session && replaceSession({...session, phase: "active"})) await showActiveWork();
+    if (session && replaceSession({...session, phase: "active"})) {
+      setHistoryOpen(false);
+      await showActiveWork();
+    }
   } catch (error) { notice(error.message); }
 }
 
 function discardSavedWork(session) {
-  if (!confirm("文書 " + selectionDescription(session.docs) + " の保存した作業を破棄しますか？")) return;
+  const name = session.payload?.format === historyIssueFormat ? "辞書登録履歴" : "文書 " + selectionDescription(session.docs);
+  if (!confirm(name + " の保存した作業を破棄しますか？")) return;
   removeSavedWork(session);
 }
 
@@ -1064,7 +1244,12 @@ async function prepareIssue(event) {
       }
     }
     operations.push(...layoutReadings);
-    const submission = prepareSubmission(session, chosen, operations, candidateKeys);
+    const votes = dictionaryVotes(submitted, (doc, row) => {
+      const documentAction = edits.get(doc.number + ":0:scope")?.op;
+      const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
+      return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction);
+    });
+    const submission = prepareSubmission(activeSession, chosen, operations, candidateKeys, votes);
     const prepared = {...session, id: crypto.randomUUID(), phase: "prepared", ...submission,
                       docs: session.docs.filter(doc => chosen.has(doc.number)), edits: [], editors: []};
     const remaining = {...session, docs: session.docs.filter(doc => !chosen.has(doc.number)),
@@ -1105,16 +1290,20 @@ function showPreparedIssue(session, open = false) {
       {type: "application/json"}));
     $("private-notes").href = notesURL;
   }
-  const title = "読みコーパスの修正 · 文書 " + selectionDescription(session.docs);
+  const history = payload.format === historyIssueFormat;
+  const title = history ? "辞書登録履歴の更新" : "読みコーパスの修正 · 文書 " + selectionDescription(session.docs);
   const url = index.issue_url + "?" + new URLSearchParams({title});
   $("payload").value = "```json\n" + JSON.stringify(payload, null, 2) + "\n```";
   $("payload-box").hidden = false;
   $("payload-box").open = true;
-  const stale = staleDocuments(session, index);
+  const stale = staleIssue(session);
   $("issue-link").href = url;
-  $("issue-link").hidden = Boolean(stale.length);
-  if (stale.length) {
-    notice("文書 " + stale.map(displayNumber).join("、") + " が更新されました。保存した本文を確認できます。");
+  $("issue-link").hidden = stale;
+  if (stale) {
+    const message = history ? "辞書の状態が更新されました。保存した本文を確認できます。" :
+      "文書 " + staleDocuments(session, index).map(displayNumber).join("、") + " が更新されました。保存した本文を確認できます。";
+    if (historyOpen) $("dictionary-history-status").textContent = message;
+    else notice(message);
   } else if (open) {
     window.open(url, "_blank", "noopener");
     copyIssueText();
@@ -1128,7 +1317,7 @@ function currentPreparedIssue() {
 function showSubmissionResult() {
   const session = currentPreparedIssue();
   if (!session) return;
-  const stale = staleDocuments(session, index).length > 0;
+  const stale = staleIssue(session);
   $("retry-issue").hidden = stale;
   $("submission-stale").hidden = !stale;
   $("submission-error").hidden = true;
@@ -1213,6 +1402,8 @@ function configure() {
   });
   $("in-progress").addEventListener("click", () => changeMode("in-progress"));
   $("completed").addEventListener("click", () => changeMode("completed"));
+  $("dictionary-history-tab").addEventListener("click", () => setHistoryOpen(true));
+  $("dictionary-issue").addEventListener("click", prepareDictionaryIssue);
   for (const node of document.querySelectorAll("[data-queue]")) node.addEventListener("click", () => changeMode("in-progress", node.dataset.queue));
   $("select-next").addEventListener("click", () => {
     const limit = nextCount();
@@ -1268,13 +1459,18 @@ function configure() {
   $("issue-submitted").addEventListener("click", showSubmissionResult);
   $("retry-issue").addEventListener("click", () => {
     const session = currentPreparedIssue();
-    if (!session || staleDocuments(session, index).length) return;
+    if (!session || staleIssue(session)) return;
     $("submission-result").close();
     showPreparedIssue(session, true);
   });
   $("confirm-submitted").addEventListener("click", () => {
     const session = currentPreparedIssue();
     if (!session || removeSavedWork(session)) {
+      if (session?.payload?.format === historyIssueFormat) {
+        const awaiting = [...(preferences.dictionaryAwaiting ?? []), ...session.payload.dictionary_actions];
+        savePreferences({dictionaryAwaiting: currentHistoryActions(awaiting)});
+        if (historyOpen) renderDictionaryHistory();
+      }
       $("submission-result").close();
     } else {
       $("submission-error").textContent = $("session-notice").textContent;
@@ -1297,13 +1493,13 @@ function configure() {
   window.addEventListener("scroll", () => {
     clearTimeout(positionTimer);
     const id = activeSession?.id;
-    if (id) positionTimer = setTimeout(() => {
-      if (activeSession?.id === id && reviewLoaded) rememberWork(readingPosition());
+    if (id && !historyOpen) positionTimer = setTimeout(() => {
+      if (activeSession?.id === id && reviewLoaded && !historyOpen) rememberWork(readingPosition());
     }, 250);
   }, {passive: true});
   window.addEventListener("pagehide", () => {
     clearTimeout(positionTimer);
-    if (activeSession && reader.getAttribute("aria-busy") === "false") rememberWork(readingPosition());
+    if (activeSession && !historyOpen && reader.getAttribute("aria-busy") === "false") rememberWork(readingPosition());
   });
 }
 
@@ -1326,4 +1522,5 @@ try {
   configure();
   if (activeSession) showActiveWork();
   else restorePreview();
+  if (preferences.dictionaryHistoryOpen === true) setHistoryOpen(true);
 } catch (error) { $("status").textContent = error.message; }

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=review-row-states">
-  <script type="module" src="review.js?v=layout-reading-edits"></script>
+  <link rel="stylesheet" href="style.css?v=dictionary-history">
+  <script type="module" src="review.js?v=frozen-votes"></script>
 </head>
 <body>
   <header class="masthead">
@@ -15,11 +15,12 @@
       <nav aria-label="表示モード">
         <button id="in-progress" aria-pressed="true">処理中</button>
         <button id="completed" aria-pressed="false">処理済み</button>
+        <button id="dictionary-history-tab" aria-pressed="false">辞書登録履歴</button>
       </nav>
     </div>
   </header>
   <main class="wrap">
-    <section class="panel" aria-label="文書の選択">
+    <section id="document-picker" class="panel" aria-label="文書の選択">
       <div class="toolbar">
         <div id="queues" class="tabs">
           <button data-queue="bulk" aria-pressed="true">一括処理 <span id="bulk-count"></span></button>
@@ -59,11 +60,18 @@
         <button id="prev-page">前へ</button><span id="page-number"></span><button id="next-page">次へ</button>
       </div>
     </section>
+    <section id="dictionary-history" class="panel" aria-label="辞書登録履歴" hidden>
+      <div class="toolbar">
+        <p id="dictionary-history-status" role="status"></p>
+        <button id="dictionary-issue" type="button" class="primary" disabled>イシューを準備</button>
+      </div>
+      <ul id="dictionary-history-entries"></ul>
+    </section>
     <section id="saved-sessions" class="panel" aria-label="保存した作業" hidden>
       <h2>保存した作業</h2>
       <ul id="session-list"></ul>
     </section>
-    <div class="submission toolbar">
+    <div id="document-work-controls" class="submission toolbar">
       <div>
         <p id="review-phase"></p>
         <p id="status" role="status">文書一覧を読み込み中です。</p>
@@ -88,7 +96,7 @@
     <dialog id="submission-result" aria-labelledby="submission-result-title">
       <h2 id="submission-result-title">GitHub にイシューを提出できましたか？</h2>
       <p>提出できなかった場合は、保存した本文で再試行できます。提出済みにすると、このブラウザーに保存した本文と非公開コメントを削除します。</p>
-      <p id="submission-stale" hidden>文書が更新されたため、この下書きは再提出できません。本文は引き続き確認できます。</p>
+      <p id="submission-stale" hidden>対象が更新されたため、この下書きは再提出できません。本文は引き続き確認できます。</p>
       <p id="submission-error" role="alert" hidden></p>
       <form method="dialog" class="actions">
         <button autofocus>下書きを残す</button>
