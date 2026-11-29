@@ -324,12 +324,14 @@ function bindRuby(node, control) {
   });
 }
 
-const alwaysHighlightReadings = new Set(["方", "行って"]);
+function alwaysHighlightReading(unit) {
+  return unit.surface === "行って" || (unit.surface === "方" && unit.context_reading !== unit.reading);
+}
 
 function renderUnit(doc, sentence, unit, editing, footnotes) {
   const box = element("span", undefined, "unit");
   const chars = [...unit.surface];
-  const alwaysHighlight = alwaysHighlightReadings.has(unit.surface);
+  const alwaysHighlight = alwaysHighlightReading(unit);
   if (unit.changes.length || alwaysHighlight) {
     box.classList.add("stage-change");
     const reasons = [...unit.changes];
@@ -661,7 +663,7 @@ function renderDocument(doc) {
     }
     if (detail && !sentence.detail?.length) continue;
     const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || sentence.units?.some(unit =>
-      unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReadings.has(unit.surface));
+      unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
     if (showSearch?.get(doc.number)?.has(sentence.number)) row.classList.add("search-hit");
