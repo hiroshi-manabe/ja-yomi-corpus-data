@@ -928,25 +928,23 @@ function detailRangeEditor(doc, sentence, span) {
   status.setAttribute("role", "status");
   const rows = element("div", undefined, "range-readings");
   const markers = element("div", undefined, "range-markers");
-  let draft = editors.get(key);
-  const start = button("範囲の区切りと読みを編集", () => {
-    const units = structuredClone(saved?.units ?? original);
-    draft = {units, reference: structuredClone(units)};
-    editors.set(key, draft);
-    rememberWork();
-    render();
-  });
+  const baseline = saved?.units ?? original;
+  const units = structuredClone(baseline);
+  const draft = editors.get(key) ?? {units, reference: structuredClone(units)};
   const actions = element("div", undefined, "actions");
+  function rememberDraft() {
+    const changed = printUnits(draft.units) !== printUnits(baseline);
+    if (changed) editors.set(key, draft);
+    else editors.delete(key);
+    actions.hidden = !changed;
+    rememberWork();
+  }
   function render() {
     box.replaceChildren();
-    if (!draft) {
-      if (saved?.units) box.append(element("output", printUnits(saved.units)));
-      box.append(start);
-      return;
-    }
     markers.replaceChildren();
     rows.replaceChildren();
     actions.replaceChildren();
+    actions.hidden = !editors.has(key);
     const cuts = new Set();
     let offset = 0;
     for (const unit of draft.units.slice(0,-1)) {
@@ -965,7 +963,7 @@ function detailRangeEditor(doc, sentence, span) {
         const values = allocateRangeReadings(surfaces, draft.reference, doc.split_readings ?? {});
         draft.units = surfaces.map((surface,j) => ({surface,
           reading: values ? values[j] : draft.reference.find(unit => unit.surface === surface)?.reading ?? null}));
-        rememberWork();
+        rememberDraft();
         status.textContent = values ? "" : "元の読みを一意に振り分けられません。読みを確認してください。";
         render();
         markers.querySelectorAll("button")[i]?.focus();
@@ -980,7 +978,7 @@ function detailRangeEditor(doc, sentence, span) {
       field.setAttribute("aria-label", unit.surface + " の読み");
       field.addEventListener("input", () => {
         unit.reading = katakana(field.value.trim()) || null;
-        rememberWork();
+        rememberDraft();
       });
       label.append(field);
       rows.append(label);
