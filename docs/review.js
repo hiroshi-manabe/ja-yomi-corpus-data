@@ -424,9 +424,9 @@ function renderReadingSource(note) {
 }
 
 function boundaryJoinToggle(rule, editing, focus) {
-  if (!editing) return element("span", "[/]", "tentative-separator");
+  if (!editing) return element("span", "/", "tentative-separator");
   const label = "区切りを残す／結合する";
-  const control = button("[/]", () => {
+  const control = button("/", () => {
     if (!canEdit()) return;
     const joins = new Set(activeSession.boundaryJoins);
     if (!joins.delete(rule)) joins.add(rule);
@@ -442,7 +442,7 @@ function boundaryJoinToggle(rule, editing, focus) {
 }
 
 function setBoundaryJoinToggle(control, joined) {
-  control.textContent = joined ? "[=]" : "[/]";
+  control.textContent = joined ? "=" : "/";
   control.setAttribute("aria-pressed", String(Boolean(joined)));
 }
 
@@ -464,12 +464,12 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     const description = option.parts.map(part => part.surface + "（" + hiragana(part.reading) + "）").join("｜");
     const label = "区切りを切り替え · " + description;
     if (!canToggle) {
-      const node = element("span", "[=]", "tentative-separator");
+      const node = element("span", "=", "tentative-separator");
       node.title = label;
       return node;
     }
     const focus = key + ":" + option.choice;
-    const node = button(selected ? "[/]" : "[=]", () => {
+    const node = button(selected ? "/" : "=", () => {
       record(key, selected ? null : {op: "split_reading", doc: doc.number, sentence: sentence.number,
         span: [unit.start, unit.end], choice: option.choice});
       draw(focus);
@@ -528,7 +528,9 @@ function renderBoundaryReadings(doc, sentence, editing, footnotes) {
     if (!rule) {
       const rendered = renderReadingSplit(doc, sentence, left, editing, footnotes);
       if (!choices.size && spans.some(([a, b]) => left.start < b && a < left.end)) {
-        rendered.classList.add("tentative-target");
+        for (const unit of rendered instanceof DocumentFragment ? rendered.querySelectorAll(".unit") : [rendered]) {
+          unit.classList.add("tentative-target");
+        }
       }
       fragment.append(rendered);
       continue;
@@ -544,7 +546,7 @@ function renderBoundaryReadings(doc, sentence, editing, footnotes) {
         target: left.target || right.target, choices: [], web_evidence: null,
         changes: [...new Set([...left.changes, ...right.changes, "Boundary correction"])],
         review: [...left.review, ...right.review]
-      }, false, footnotes), toggle);
+      }, false, footnotes, [{cut: shift, node: toggle}]));
     } else {
       fragment.append(renderUnit(doc, sentence, left, false, footnotes), toggle,
         renderUnit(doc, sentence, right, false, footnotes));
