@@ -374,7 +374,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes) {
   }
   box.append(groupText(chars.slice(end).join("")));
   const evidence = unit.web_evidence;
-  if (sentence.status === "draft" && evidence && control.displayed === evidence.reading) {
+  if (evidence && control.displayed === evidence.reading) {
     const mark = "*" + (footnotes.length + 1);
     const id = "reading-source-" + sentence.number + "-" + unit.start;
     footnotes.push({...evidence, id, mark, span: [unit.start, unit.end]});
@@ -403,7 +403,7 @@ function renderReadingSource(note) {
   return line;
 }
 
-function boundaryJoinToggle(rule, editing) {
+function boundaryJoinToggle(rule, editing, focus) {
   if (!editing) return element("span", "[/]", "tentative-separator");
   const label = "区切りを残す／結合する";
   const control = button("[/]", () => {
@@ -411,12 +411,11 @@ function boundaryJoinToggle(rule, editing) {
     const joins = new Set(activeSession.boundaryJoins);
     if (!joins.delete(rule)) joins.add(rule);
     if (!replaceSession({...activeSession, boundaryJoins: [...joins]})) return;
-    for (const copy of reader.querySelectorAll(".boundary-join-toggle")) {
-      if (copy.dataset.joinRule === rule) setBoundaryJoinToggle(copy, joins.has(rule));
-    }
+    draw(focus);
   }, label);
   control.className = "boundary-join-toggle";
   control.dataset.joinRule = rule;
+  if (focus) control.dataset.focus = focus;
   control.setAttribute("aria-label", label);
   setBoundaryJoinToggle(control, activeSession.boundaryJoins?.includes(rule));
   return control;
@@ -443,6 +442,38 @@ function renderTentativeBoundary({units, spans, joins = []}, editing) {
     unit.classList.toggle("tentative-target", spans.some(([a, b]) => start < b && a < end));
     unit.append(groupText(surface));
     fragment.append(unit);
+  }
+  return fragment;
+}
+
+function renderBoundaryReadings(doc, sentence, editing, footnotes) {
+  const fragment = document.createDocumentFragment();
+  const units = sentence.units;
+  const choices = new Map(sentence.tentative_boundary.joins.map(choice => [choice.cut, choice.rule]));
+  for (let i = 0; i < units.length; i++) {
+    const left = units[i], right = units[i + 1];
+    const rule = choices.get(right?.start);
+    if (!rule) {
+      fragment.append(renderUnit(doc, sentence, left, editing, footnotes));
+      continue;
+    }
+    const toggle = boundaryJoinToggle(rule, editing, "boundary:" + sentence.number + ":" + right.start);
+    if (editing && activeSession.boundaryJoins?.includes(rule)) {
+      const reading = [left, right].every(part => part.reading || !part.target) ?
+        (left.reading || "") + (right.reading || "") || null : null;
+      const shift = right.start - left.start;
+      const ruby = [...left.ruby, ...right.ruby.map(([a, b, kana]) => [a + shift, b + shift, kana])];
+      fragment.append(renderUnit(doc, sentence, {
+        ...left, end: right.end, surface: left.surface + right.surface, reading, ruby,
+        target: left.target || right.target, choices: [], web_evidence: null,
+        changes: [...new Set([...left.changes, ...right.changes, "Boundary correction"])],
+        review: [...left.review, ...right.review]
+      }, false, footnotes), toggle);
+    } else {
+      fragment.append(renderUnit(doc, sentence, left, false, footnotes), toggle,
+        renderUnit(doc, sentence, right, false, footnotes));
+    }
+    i++;
   }
   return fragment;
 }
@@ -625,8 +656,11 @@ function renderDocument(doc) {
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
     const footnotes = [];
-    if (sentence.units) for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing && !restoring, footnotes));
-    else if (sentence.status === "boundary_review" && sentence.tentative_boundary) {
+    if (sentence.units && sentence.tentative_boundary?.joins?.length) {
+      text.append(renderBoundaryReadings(doc, sentence, editing && !restoring, footnotes));
+    } else if (sentence.units) {
+      for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing && !restoring, footnotes));
+    } else if (sentence.status === "boundary_review" && sentence.tentative_boundary) {
       text.append(renderTentativeBoundary(sentence.tentative_boundary, editing && !restoring));
     }
     else text.append(groupText(sentence.text));
