@@ -454,12 +454,22 @@ function renderTentativeBoundary({units, spans, joins = []}, editing) {
 function renderBoundaryReadings(doc, sentence, editing, footnotes) {
   const fragment = document.createDocumentFragment();
   const units = sentence.units;
-  const choices = new Map(sentence.tentative_boundary.joins.map(choice => [choice.cut, choice.rule]));
+  const {joins = [], spans = []} = sentence.tentative_boundary;
+  const choices = new Map(joins.map(choice => [choice.cut, choice.rule]));
   for (let i = 0; i < units.length; i++) {
     const left = units[i], right = units[i + 1];
     const rule = choices.get(right?.start);
     if (!rule) {
-      fragment.append(renderUnit(doc, sentence, left, editing, footnotes));
+      if (!choices.size && i) {
+        const separator = element("span", "｜", "tentative-separator");
+        separator.setAttribute("aria-hidden", "true");
+        fragment.append(separator);
+      }
+      const rendered = renderUnit(doc, sentence, left, editing, footnotes);
+      if (!choices.size && spans.some(([a, b]) => left.start < b && a < left.end)) {
+        rendered.classList.add("tentative-target");
+      }
+      fragment.append(rendered);
       continue;
     }
     const toggle = boundaryJoinToggle(rule, editing, "boundary:" + sentence.number + ":" + right.start);
@@ -666,7 +676,7 @@ function renderDocument(doc) {
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
     const footnotes = [];
-    if (sentence.units && sentence.tentative_boundary?.joins?.length) {
+    if (sentence.units && annotationStatus === "boundary_review" && sentence.tentative_boundary) {
       text.append(renderBoundaryReadings(doc, sentence, annotationEditing, footnotes));
     } else if (sentence.units) {
       for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, annotationEditing, footnotes));
