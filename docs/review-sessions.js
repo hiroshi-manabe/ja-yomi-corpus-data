@@ -103,8 +103,13 @@ export function freezeDictionaryVotes(votes, docs) {
   }]));
 }
 
+export const isAnnotationEdit = op =>
+  ["replace_range", "replace_units", "reading", "clear", "split_reading", "resolve_boundary", "revert"].includes(op.op);
+
 export function prepareSubmission(session, selected, edits, candidateKeys = new Set(), votes = new Map()) {
-  const pending = edits.filter(op => selected.has(op.doc));
+  const commenting = new Set(edits.filter(op => op.op === "review_comment").map(op => op.doc + ":" + op.sentence));
+  const pending = edits.filter(op => selected.has(op.doc) &&
+    !(isAnnotationEdit(op) && commenting.has(op.doc + ":" + op.sentence)));
   if (session.mode === "in-progress") {
     for (const doc of session.docs) {
       if (selected.has(doc.number)) pending.push({op: session.queue === "detail" ? "approve_details" : "approve_bulk",
@@ -123,6 +128,7 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
     submission: crypto.randomUUID(),
     revisions,
     operations: operations.map(operation => {
+      if (operation.op === "review_comment") return operation;
       const {comment, override, ...publicOperation} = operation;
       const reference = [operation.doc, operation.sentence].join(":");
       if (comment || override) privateNotes[reference] = {comment, override};

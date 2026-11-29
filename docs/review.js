@@ -1,5 +1,5 @@
-import {allocateRangeReadings, hiragana, katakana, matches, parseUnits, printUnits, splitReading, surfaceText, validReading} from "./syntax.js?v=detail-ranges";
-import {candidateKey, dictionaryVotes, freezeDictionaryVotes, openSessionStore, prepareSubmission, reconcileSubmissions, staleDocuments, submissionReservation} from "./review-sessions.js?v=submission-receipts";
+import {allocateRangeReadings, hiragana, katakana, matches, parseUnits, printUnits, surfaceText, validReading} from "./syntax.js?v=detail-ranges";
+import {candidateKey, dictionaryVotes, freezeDictionaryVotes, isAnnotationEdit, openSessionStore, prepareSubmission, reconcileSubmissions, staleDocuments, submissionReservation} from "./review-sessions.js?v=comment-mode";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -900,23 +900,64 @@ function bulkClearedRanges(doc, sentence, units) {
   return box;
 }
 
+function detailWork(scope) {
+  const prefix = scope + ":";
+  return {
+    changes: [...edits].filter(([key, op]) => key.startsWith(prefix) && isAnnotationEdit(op)).map(([key]) => key),
+    drafts: [...editors.keys()].filter(key => key.startsWith(prefix)),
+  };
+}
+
 function detailComment(doc, sentence) {
-  const key = doc.number + ":" + sentence.number + ":review-comment";
-  const label = element("label", "再調査へのコメント ", "review-comment");
+  const scope = doc.number + ":" + sentence.number;
+  const key = scope + ":review-comment";
+  const box = element("div", undefined, "review-comment");
+  const label = element("label", "コメント");
   const field = element("textarea");
   field.rows = 2;
   field.maxLength = 2000;
   field.value = edits.get(key)?.comment ?? "";
-  field.setAttribute("aria-label", "文 " + sentence.number + " の再調査へのコメント");
-  field.addEventListener("input", () => {
-    const comment = field.value.trim();
-    record(key, comment ? {op: "review_comment", doc: doc.number, sentence: sentence.number, comment} : null);
+  field.dataset.focus = key;
+  field.setAttribute("aria-label", "文 " + sentence.number + " のコメント");
+  const clear = button("クリア", () => {
+    record(key, null);
+    draw(key);
   });
-  label.append(field, element("small", "提出時に非公開コメント用ファイルも保存してください。"));
-  return label;
+  clear.disabled = !field.value;
+  function updateComment(event) {
+    if (event.isComposing) return;
+    const prior = edits.get(key)?.comment;
+    const comment = field.value.trim();
+    if (!prior && comment) {
+      const {changes, drafts} = detailWork(scope);
+      if ((changes.length || drafts.length) &&
+          !confirm("コメントを提出すると、この行の区切りと読みの編集は提出されません。続けますか？")) {
+        field.value = "";
+        return;
+      }
+    }
+    if (!prior && !comment) return;
+    const caret = field.selectionStart;
+    record(key, comment ? {op: "review_comment", doc: doc.number, sentence: sentence.number, comment} : null);
+    clear.disabled = !comment;
+    if (Boolean(prior) !== Boolean(comment)) {
+      const value = field.value;
+      draw(key).then(() => {
+        const replacement = reader.querySelector('[data-focus="' + CSS.escape(key) + '"]');
+        if (!replacement || document.activeElement !== replacement) return;
+        replacement.value = value;
+        replacement.setSelectionRange(caret, caret);
+      });
+    }
+  }
+  field.addEventListener("input", updateComment);
+  field.addEventListener("compositionend", updateComment);
+  label.append(field);
+  box.append(label, clear);
+  return box;
 }
 
-function detailRangeEditor(doc, sentence, span) {
+function detailRangeEditor(doc, sentence, span, onChange) {
   const key = doc.number + ":" + sentence.number + ":" + span[0] + ":review-range";
   const saved = edits.get(key);
   const box = element("div", undefined, "detail-range");
@@ -945,6 +986,7 @@ function detailRangeEditor(doc, sentence, span) {
         op: "replace_range", doc: doc.number, sentence: sentence.number, span, units: structuredClone(draft.units)
       });
     }
+    onChange();
   }
   function render() {
     box.replaceChildren();
@@ -995,7 +1037,7 @@ function detailRangeEditor(doc, sentence, span) {
   return box;
 }
 
-function editorView(doc, sentence, detail) {
+function editorView(doc, sentence) {
   const key = doc.number + ":" + sentence.number + ":line";
   const state = editors.get(key);
   const saved = edits.get(key);
@@ -1012,7 +1054,7 @@ function editorView(doc, sentence, detail) {
   const warning = element("p", undefined, "warning");
   warning.setAttribute("role", "alert");
   const comment = element("input");
-  comment.placeholder = detail ? "モデルへのコメント" : "読みの例外を認める理由";
+  comment.placeholder = "読みの例外を認める理由";
   comment.setAttribute("aria-label", comment.placeholder);
   comment.value = state.comment || "";
   comment.addEventListener("input", () => { state.comment = comment.value; rememberWork(); });
@@ -1027,7 +1069,6 @@ function editorView(doc, sentence, detail) {
       }
       if (unusual.length && !confirm("読みの例外を適用しますか？")) return;
       record(key, {op: "replace_units", doc: doc.number, sentence: sentence.number, units,
-        ...(detail && comment.value.trim() ? {comment: comment.value.trim()} : {}),
         ...(unusual.length ? {override: {reason: comment.value.trim(), ranges: unusual.map(item => {
           const i = units.indexOf(item);
           const start = units.slice(0, i).reduce((length, unit) => length + [...unit.surface].length, 0);
@@ -1049,33 +1090,6 @@ function editorView(doc, sentence, detail) {
     rememberWork();
     draw();
   }));
-  if (detail) {
-    actions.append(button("読みを分割", () => {
-      try {
-        const units = parseUnits(field.value);
-        if (surfaceText(units) !== sentence.text) throw new Error("表記が原文と一致しません。");
-        const choices = [];
-        for (const [i, unit] of units.entries()) {
-          const chars = [...unit.surface];
-          for (let cut = 1; cut < chars.length; cut++) {
-            const left = chars.slice(0, cut).join(""), right = chars.slice(cut).join("");
-            for (const result of splitReading(unit.reading, left, right, doc.split_readings)) {
-              choices.push({i, left, right, ...result});
-            }
-          }
-        }
-        warning.replaceChildren();
-        if (!choices.length) warning.textContent = "辞書から復元できる分割候補がありません。";
-        for (const {i, left, right, before, after} of choices) warning.append(button(
-          left + "/" + before + "｜" + right + "/" + after, () => {
-            units.splice(i, 1, {surface: left, reading: before}, {surface: right, reading: after});
-            state.value = field.value = printUnits(units);
-            rememberWork();
-            warning.replaceChildren();
-          }));
-      } catch (error) { warning.textContent = error.message; }
-    }));
-  }
   box.append(field, comment, actions, warning);
   return box;
 }
@@ -1206,6 +1220,22 @@ function renderDocument(doc) {
       row.append(entries);
     }
     if (detail) {
+      const scope = doc.number + ":" + sentence.number;
+      const commenting = Boolean(edits.get(scope + ":review-comment")?.comment);
+      const rangeEditors = element("fieldset", undefined, "detail-editors");
+      rangeEditors.disabled = commenting;
+      const revert = button("元に戻す", () => {
+        const {changes, drafts} = detailWork(scope);
+        for (const key of changes) edits.delete(key);
+        for (const key of drafts) editors.delete(key);
+        rememberWork();
+        draw();
+      });
+      const refreshRevert = () => {
+        const {changes, drafts} = detailWork(scope);
+        revert.disabled = !changes.length && !drafts.length;
+      };
+      refreshRevert();
       for (const [i, item] of sentence.detail.entries()) {
         const duplicate = item.web_search && footnotes.some(note =>
           note.note_ja === item.note_ja && note.span[0] === item.span?.[0] && note.span[1] === item.span?.[1]);
@@ -1214,15 +1244,20 @@ function renderDocument(doc) {
           id: "detail-source-" + sentence.number + "-" + i}));
         else if (!duplicate) row.append(element("p", (span ? span + " · " : "") + item.note_ja +
           (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
-        if (annotationEditing && item.span) row.append(detailRangeEditor(doc, sentence, item.span));
+        if (annotationEditing && item.span) rangeEditors.append(detailRangeEditor(doc, sentence, item.span, refreshRevert));
       }
-      if (annotationEditing) row.append(detailComment(doc, sentence));
+      if (annotationEditing) {
+        if (editors.has(editKey) || edits.get(editKey)?.units) rangeEditors.append(editorView(doc, sentence));
+        if (rangeEditors.childElementCount) row.append(rangeEditors);
+        rangeEditors.append(revert);
+        row.append(detailComment(doc, sentence));
+      }
     } else if (annotationEditing && !completed) {
       const ranges = bulkClearedRanges(doc, sentence,
         [...text.querySelectorAll(".unit")].map(node => node.reviewUnit).filter(Boolean));
       if (ranges.childElementCount) row.append(ranges);
     }
-    if (editing && (editors.has(editKey) || edits.get(editKey)?.units)) row.append(editorView(doc, sentence, detail));
+    if (editing && !detail && (editors.has(editKey) || edits.get(editKey)?.units)) row.append(editorView(doc, sentence));
     section.append(row);
   }
   return section;
@@ -1462,7 +1497,10 @@ async function prepareIssue(event) {
   if (!reviewLoaded || !canEdit()) return;
   const chosen = selectedForIssue();
   if (!chosen.size) return;
-  const unfinished = [...editors.keys()].filter(key => chosen.has(Number(key.split(":")[0])));
+  const unfinished = [...editors.keys()].filter(key => {
+    const [doc, sentence] = key.split(":");
+    return chosen.has(Number(doc)) && !edits.has(doc + ":" + sentence + ":review-comment");
+  });
   if (unfinished.length) {
     $("issue-error").textContent = unfinished.some(key => key.endsWith(":review-range"))
       ? "提出する文書で、範囲の読みを確認してください。"

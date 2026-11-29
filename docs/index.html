@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=detail-ranges">
-  <script type="module" src="review.js?v=autosave-detail-ranges"></script>
+  <link rel="stylesheet" href="style.css?v=comment-mode">
+  <script type="module" src="review.js?v=comment-mode"></script>
 </head>
 <body>
   <header class="masthead">
@@ -90,7 +90,7 @@
       <textarea readonly id="payload" rows="8"></textarea>
       <button id="copy-payload" type="button">本文をコピー</button>
       <a id="issue-link" target="_blank" rel="noopener">GitHub でイシューを開く</a>
-      <a id="private-notes" download="ja-yomi-review-private.json" hidden>非公開コメントを保存</a>
+      <a id="private-notes" download="ja-yomi-review-private.json" hidden>補足ファイルを保存</a>
       <button id="issue-submitted" type="button">提出済みにする</button>
     </details>
     <dialog id="submission-result" aria-labelledby="submission-result-title">
