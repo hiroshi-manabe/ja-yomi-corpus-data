@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css">
-  <script type="module" src="review.js"></script>
+  <link rel="stylesheet" href="style.css?v=document-views">
+  <script type="module" src="review.js?v=document-views"></script>
 </head>
 <body>
   <header class="masthead">
@@ -43,7 +43,7 @@
             <label>かな以外の倍率 <input type="range" id="scale" min="0.75" max="1.5" value="1" step="0.05"></label>
             <label><input type="checkbox" id="spaces"> 区切りに空きを入れる</label>
             <label><input type="checkbox" id="highlight" checked> 変更箇所を強調</label>
-            <label><input type="checkbox" id="changed"> 変更箇所がある文だけ</label>
+            <label><input type="checkbox" id="changed"> 変更箇所がない文を隠す</label>
           </div>
         </details>
       </div>

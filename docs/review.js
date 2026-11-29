@@ -17,6 +17,7 @@ const perPage = 40;
 let mode = "in-progress", queue = "bulk", page = 0, renderVersion = 0;
 let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
+const showAllDocuments = new Set();
 let sessionStore, sessions = [], activeSession, preparedId, pendingNavigation, positionTimer, reviewLoaded = false;
 
 function element(tag, text, className) {
@@ -102,7 +103,11 @@ function replaceSession(session) {
 function readingPosition() {
   const rect = reader.getBoundingClientRect();
   const top = Math.max(0, Math.min(innerHeight - 1, rect.top));
-  const node = document.elementFromPoint(rect.left + rect.width / 2, top + 1)
+  const x = rect.left + rect.width / 2;
+  const target = document.elementFromPoint(x, top + 1);
+  const bar = target?.closest(".document > header");
+  const below = bar && document.elementFromPoint(x, bar.getBoundingClientRect().bottom + 1);
+  const node = (below && below.closest(".document") === bar.parentElement ? below : target)
     ?.closest(".sentence, .document");
   return {anchor: node?.id, offset: node?.getBoundingClientRect().top, y: scrollY};
 }
@@ -194,8 +199,18 @@ function settings() {
   reader.style.setProperty("--nonkana", values.scale);
   reader.classList.toggle("spaces", values.spaces);
   reader.classList.toggle("highlight", values.highlight);
+  const filtering = values.changed || !values["show-skipped"] || !values["show-excluded"];
+  reader.classList.toggle("has-visibility-filters", filtering);
+  reader.classList.toggle("hide-unchanged", values.changed);
   reader.classList.toggle("hide-skipped", !values["show-skipped"]);
   reader.classList.toggle("hide-excluded", !values["show-excluded"]);
+  if (!filtering) {
+    showAllDocuments.clear();
+    for (const section of reader.querySelectorAll(".document.show-all")) {
+      section.classList.remove("show-all");
+      section.querySelector(".document-view-toggle").textContent = "全部表示";
+    }
+  }
 }
 
 function renderIndex() {
@@ -447,13 +462,36 @@ function renderDocument(doc) {
   const header = element("header", undefined, "toolbar");
   const detail = doc.state === "detail";
   const editing = canEdit();
-  header.append(element("h2", "文書 " + doc.number));
+  const title = element("h2", "文書 " + doc.number);
   section.append(header);
   if (doc.state === "excluded") {
+    header.append(title);
     section.classList.add("excluded-document");
     section.append(element("p", "この文書は除外されました。", "excluded-placeholder"));
     return section;
   }
+  const heading = element("div", undefined, "document-heading");
+  const showingAll = showAllDocuments.has(doc.number);
+  const view = button(showingAll ? "グローバル設定" : "全部表示", () => {
+    const nextShowAll = !showAllDocuments.has(doc.number);
+    const bar = header.getBoundingClientRect();
+    const anchor = bar.top <= 1 ? [...section.querySelectorAll(".sentence, .excluded-placeholder")]
+      .find(row => row.getClientRects().length && row.getBoundingClientRect().bottom > bar.bottom) : undefined;
+    const offset = anchor?.getBoundingClientRect().top;
+    if (nextShowAll) showAllDocuments.add(doc.number);
+    else showAllDocuments.delete(doc.number);
+    section.classList.toggle("show-all", nextShowAll);
+    view.textContent = nextShowAll ? "グローバル設定" : "全部表示";
+    if (anchor?.getClientRects().length) {
+      window.scrollBy(0, anchor.getBoundingClientRect().top - offset);
+    } else if (bar.top <= 1 && section.getBoundingClientRect().bottom <= bar.height) {
+      section.scrollIntoView({block: "start"});
+    }
+  }, "文書の表示範囲を切り替え");
+  view.className = "document-view-toggle";
+  section.classList.toggle("show-all", showingAll);
+  heading.append(title, view);
+  header.append(heading);
   if (editing) header.append(scopeActions(doc));
   for (const sentence of doc.sentences) {
     if (sentence.status === "excluded") {
@@ -462,11 +500,11 @@ function renderDocument(doc) {
     }
     if (detail && !sentence.detail?.length) continue;
     const hasChange = sentence.dictionary?.length || sentence.units?.some(unit => unit.changes.length || unit.review.length);
-    if ($("changed").checked && !hasChange) continue;
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
     if (showSearch?.get(doc.number)?.has(sentence.number)) row.classList.add("search-hit");
     if (sentence.status.startsWith("skip_")) row.classList.add("skipped");
+    else if (!hasChange && sentence.status !== "boundary_review" && !sentence.detail?.length) row.classList.add("unchanged");
     const line = element("div", undefined, "line");
     const label = element("a", String(sentence.number), "id");
     label.href = "#sentence-" + sentence.number;
@@ -613,7 +651,7 @@ async function showActiveWork() {
   await draw();
   if (position && activeSession?.id === id) {
     const node = position.anchor && $(position.anchor);
-    scrollTo(0, node ? scrollY + node.getBoundingClientRect().top - position.offset : position.y);
+    scrollTo(0, node?.getClientRects().length ? scrollY + node.getBoundingClientRect().top - position.offset : position.y);
   }
 }
 
@@ -828,7 +866,7 @@ function configure() {
     }
     node.addEventListener("input", () => {
       settings();
-      if (id === "changed" || id === "show-excluded") draw();
+      if (id === "show-excluded") draw();
     });
   }
   settings();
