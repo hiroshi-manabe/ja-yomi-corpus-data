@@ -403,6 +403,22 @@ function renderReadingSource(note) {
   return line;
 }
 
+function renderTentativeBoundary({units, spans}) {
+  const fragment = document.createDocumentFragment();
+  for (const [i, [start, end, surface]] of units.entries()) {
+    if (i) {
+      const separator = element("span", "｜", "tentative-separator");
+      separator.setAttribute("aria-hidden", "true");
+      fragment.append(separator);
+    }
+    const unit = element("span", undefined, "tentative-unit");
+    unit.classList.toggle("tentative-target", spans.some(([a, b]) => start < b && a < end));
+    unit.append(groupText(surface));
+    fragment.append(unit);
+  }
+  return fragment;
+}
+
 function scopeActions(doc, sentence = null) {
   const box = element("div", undefined, "actions");
   const scope = doc.number + ":" + (sentence?.number || 0) + ":scope";
@@ -569,7 +585,9 @@ function renderDocument(doc) {
     if (editing && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
       const key = doc.number + ":" + sentence.number + ":line";
       actions.prepend(button("⚒", () => {
-        if (!editors.has(key)) editors.set(key, {value: printUnits(edits.get(key)?.units || sentence.units || [{surface: sentence.text}])});
+        const tentative = sentence.tentative_boundary?.units.map(([, , surface]) => ({surface}));
+        if (!editors.has(key)) editors.set(key, {value: printUnits(edits.get(key)?.units || sentence.units ||
+          tentative || [{surface: sentence.text}])});
         rememberWork();
         draw();
       }, "区切りと読みを編集"));
@@ -577,11 +595,15 @@ function renderDocument(doc) {
     }
     const footnotes = [];
     if (sentence.units) for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing, footnotes));
+    else if (sentence.status === "boundary_review" && sentence.tentative_boundary) {
+      text.append(renderTentativeBoundary(sentence.tentative_boundary));
+    }
     else text.append(groupText(sentence.text));
     line.append(label, text);
     if (actions) line.append(actions);
     row.append(line);
-    if (notes[sentence.status]) row.append(element("p", notes[sentence.status], "sentence-note"));
+    if (notes[sentence.status]) row.append(element("p", notes[sentence.status] +
+      (sentence.status === "boundary_review" && sentence.tentative_boundary ? "（暫定の区切り）" : ""), "sentence-note"));
     row.append(...footnotes.map(renderReadingSource));
     if (sentence.dictionary?.length) {
       const entries = element("ul", undefined, "dictionary-notes");
