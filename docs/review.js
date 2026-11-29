@@ -324,7 +324,7 @@ function bindRuby(node, control) {
   });
 }
 
-function renderUnit(doc, sentence, unit, editing) {
+function renderUnit(doc, sentence, unit, editing, footnotes) {
   const box = element("span", undefined, "unit");
   const chars = [...unit.surface];
   if (unit.changes.length) {
@@ -373,7 +373,34 @@ function renderUnit(doc, sentence, unit, editing) {
     end = stop;
   }
   box.append(groupText(chars.slice(end).join("")));
+  const evidence = unit.web_evidence;
+  if (sentence.status === "draft" && evidence && control.displayed === evidence.reading) {
+    const mark = "*" + (footnotes.length + 1);
+    const id = "reading-source-" + sentence.number + "-" + unit.start;
+    footnotes.push({...evidence, id, mark, span: [unit.start, unit.end]});
+    const link = element("a", mark);
+    link.href = "#" + id;
+    link.setAttribute("aria-label", unit.surface + "の読みの根拠 " + mark);
+    const superscript = element("sup", undefined, "reading-source-mark");
+    superscript.append(link);
+    box.append(superscript);
+  }
   return box;
+}
+
+function renderReadingSource(note) {
+  const line = element("p", note.mark + " " + note.note_ja, "sentence-note reading-source");
+  line.id = note.id;
+  for (const [i, source] of note.sources.entries()) {
+    if (!/^https?:\/\//i.test(source.url)) continue;
+    const link = element("a", note.sources.length === 1 ? "出典" : "出典" + (i + 1));
+    link.href = source.url;
+    link.title = source.title;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    line.append(" ", link);
+  }
+  return line;
 }
 
 function scopeActions(doc, sentence = null) {
@@ -526,7 +553,8 @@ function renderDocument(doc) {
       continue;
     }
     if (detail && !sentence.detail?.length) continue;
-    const hasChange = sentence.dictionary?.length || sentence.units?.some(unit => unit.changes.length || unit.review.length);
+    const hasChange = sentence.dictionary?.length || sentence.units?.some(unit =>
+      unit.changes.length || unit.review.length || unit.web_evidence);
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
     if (showSearch?.get(doc.number)?.has(sentence.number)) row.classList.add("search-hit");
@@ -547,12 +575,14 @@ function renderDocument(doc) {
       }, "区切りと読みを編集"));
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
-    if (sentence.units) for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing));
+    const footnotes = [];
+    if (sentence.units) for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing, footnotes));
     else text.append(groupText(sentence.text));
     line.append(label, text);
     if (actions) line.append(actions);
     row.append(line);
     if (notes[sentence.status]) row.append(element("p", notes[sentence.status], "sentence-note"));
+    row.append(...footnotes.map(renderReadingSource));
     if (sentence.dictionary?.length) {
       const entries = element("ul", undefined, "dictionary-notes");
       for (const entry of sentence.dictionary) {
@@ -566,6 +596,8 @@ function renderDocument(doc) {
       row.append(entries);
     }
     if (detail) for (const item of sentence.detail) {
+      if (item.web_search && footnotes.some(note =>
+        note.note_ja === item.note_ja && note.span[0] === item.span?.[0] && note.span[1] === item.span?.[1])) continue;
       const span = item.span ? [...sentence.text].slice(...item.span).join("") + " · " : "";
       row.append(element("p", span + item.note_ja + (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
     }

@@ -147,6 +147,10 @@ rt { font-size: .49em; user-select: none; }
 #reader.hide-excluded :is(.excluded-document, .document:not(.show-all) .excluded-placeholder) { display: none; }
 .excluded-placeholder:last-child { border-bottom: 0; }
 .sentence-note, .editor { margin: 2px 0 7px 45px; }
+.reading-source-mark { font: .6em/0 system-ui, var(--gothic); margin-inline-start: .12em; }
+.reading-source-mark a { text-decoration: none; }
+.reading-source-mark a:hover { text-decoration: underline; }
+.reading-source { font-size: .78rem; line-height: 1.5; scroll-margin-block-start: 5rem; }
 .dictionary-notes { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 2px 45px; padding: 0; list-style: none; }
 .dictionary-notes li { padding: 1px 6px; border-radius: 4px; background: #eeeee6; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
 .dictionary-notes .dictionary-proposed { background: #f8ebd5; color: #654822; }
