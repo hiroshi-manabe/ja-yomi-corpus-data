@@ -572,6 +572,15 @@ function scopeActions(doc, sentence = null) {
     const control = button(icon, () => {
       if (op === "exclude" && !undo &&
           !confirm(target + "を除外対象にしますか？ 提出後に確定した除外は元に戻せません。")) return;
+      if (sentence && existing === "unskip") {
+        const prefix = doc.number + ":" + sentence.number + ":";
+        const changes = [...edits.keys()].filter(key => key.startsWith(prefix) && key !== scope);
+        const draft = prefix + "line";
+        if ((changes.length || editors.has(draft)) && op !== "exclude" &&
+            !confirm("スキップ解除と、この文の未提出の修正を取り消しますか？")) return;
+        for (const key of changes) edits.delete(key);
+        editors.delete(draft);
+      }
       record(scope, undo ? null : {op, ...data});
       draw(focus);
     }, undo ? action + "を取り消す" : action);
@@ -588,6 +597,11 @@ function scopeActions(doc, sentence = null) {
     toggle("⊘", "除外", "除外", existing === "exclude", "exclude"),
   );
   return box;
+}
+
+function restoredSentence(sentence) {
+  return {...sentence, ...sentence.restorable, status: sentence.status_before_skip ??
+    sentence.restorable?.status ?? (sentence.units ? "draft" : "boundary_review")};
 }
 
 function editorView(doc, sentence, detail) {
@@ -716,13 +730,12 @@ function renderDocument(doc) {
     const skipped = original.status.startsWith("skip_");
     const saved = skipped ? original.restorable : null;
     const restoring = editing && skipped && edits.get(doc.number + ":" + original.number + ":scope")?.op === "unskip";
-    const restoredStatus = original.status_before_skip ?? saved?.status ?? (original.units ? "draft" : "boundary_review");
-    const sentence = saved || restoring ?
-      {...original, ...saved, status: restoring ? restoredStatus : original.status} : original;
+    const sentence = restoring ? restoredSentence(original) :
+      saved ? {...original, ...saved, status: original.status} : original;
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
-    const annotationEditing = editing && !saved && !restoring;
+    const annotationEditing = editing && !sentence.status.startsWith("skip_");
     const editKey = doc.number + ":" + sentence.number + ":line";
     const splitSuggestions = sentence.units?.some(unit => readingSplits(unit).length);
     const pendingSplit = splitSuggestions && sentence.units.some(unit =>
@@ -971,11 +984,12 @@ async function confirmIssue() {
       const choice = element("input");
       choice.type = "checkbox";
       choice.value = doc.number;
+      choice.checked = true;
       label.append(choice, " 文書 " + displayNumber(doc.number) + (changedDocs.has(doc.number) ? " · 修正あり" : ""));
       return label;
     }));
     $("issue-error").textContent = "";
-    $("make-issue").disabled = true;
+    $("make-issue").disabled = !eligible.length;
     $("select-all-issue-docs").hidden = eligible.length < 2;
     $("confirm-issue").showModal();
   } catch (error) { notice(error.message); }
@@ -1005,9 +1019,11 @@ async function prepareIssue(event) {
        edits.get(op.doc + ":" + op.sentence + ":scope")?.op !== "skip"));
     if (session.queue === "bulk") for (const doc of submitted) {
       if (edits.get(doc.number + ":0:scope")?.op === "skip") continue;
-      for (const row of doc.sentences) {
+      for (const original of doc.sentences) {
+        const action = edits.get(doc.number + ":" + original.number + ":scope")?.op;
+        const row = action === "unskip" && original.status.startsWith("skip_") ? restoredSentence(original) : original;
         if (row.status !== "boundary_review" || !row.tentative_boundary?.joins?.length ||
-            edits.get(doc.number + ":" + row.number + ":scope")?.op === "skip" ||
+            action === "skip" ||
             edits.has(doc.number + ":" + row.number + ":line")) continue;
         const rules = new Set(row.tentative_boundary.joins.map(choice => choice.rule));
         for (const rule of rules) operations.push({
