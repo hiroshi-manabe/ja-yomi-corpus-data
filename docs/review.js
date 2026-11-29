@@ -623,9 +623,11 @@ function renderDocument(doc) {
   header.append(heading);
   if (editing) header.append(scopeActions(doc));
   for (const original of doc.sentences) {
-    const restoring = editing && original.restorable &&
-      edits.get(doc.number + ":" + original.number + ":scope")?.op === "unskip";
-    const sentence = restoring ? {...original, ...original.restorable} : original;
+    const saved = original.status.startsWith("skip_") ? original.restorable : null;
+    const restoring = editing && saved && edits.get(doc.number + ":" + original.number + ":scope")?.op === "unskip";
+    const sentence = saved ? {...original, ...saved, status: restoring ? saved.status : original.status} : original;
+    const annotationStatus = saved?.status ?? sentence.status;
+    const annotationEditing = editing && !saved;
     if (sentence.status === "excluded") {
       if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
       continue;
@@ -644,7 +646,7 @@ function renderDocument(doc) {
     const text = element("p", undefined, "text");
     const actions = editing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
-    if (editing && !restoring && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
+    if (annotationEditing && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
       const key = doc.number + ":" + sentence.number + ":line";
       actions.prepend(button("⚒", () => {
         const tentative = sentence.tentative_boundary?.units.map(([, , surface]) => ({surface}));
@@ -657,21 +659,23 @@ function renderDocument(doc) {
     }
     const footnotes = [];
     if (sentence.units && sentence.tentative_boundary?.joins?.length) {
-      text.append(renderBoundaryReadings(doc, sentence, editing && !restoring, footnotes));
+      text.append(renderBoundaryReadings(doc, sentence, annotationEditing, footnotes));
     } else if (sentence.units) {
-      for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing && !restoring, footnotes));
-    } else if (sentence.status === "boundary_review" && sentence.tentative_boundary) {
-      text.append(renderTentativeBoundary(sentence.tentative_boundary, editing && !restoring));
+      for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, annotationEditing, footnotes));
+    } else if (annotationStatus === "boundary_review" && sentence.tentative_boundary) {
+      text.append(renderTentativeBoundary(sentence.tentative_boundary, annotationEditing));
+    } else {
+      text.append(groupText(sentence.text));
     }
-    else text.append(groupText(sentence.text));
     line.append(label, text);
     if (actions) line.append(actions);
     row.append(line);
-    if (notes[sentence.status]) {
-      const tentative = sentence.status === "boundary_review" && sentence.tentative_boundary;
+    for (const status of new Set([sentence.status, annotationStatus])) {
+      if (!notes[status]) continue;
+      const tentative = status === "boundary_review" && sentence.tentative_boundary;
       const qualifier = tentative?.source_recheck === "ok" ? "（原文の再確認では問題なし・暫定の区切り）" :
         tentative ? "（暫定の区切り）" : "";
-      row.append(element("p", notes[sentence.status] + qualifier, "sentence-note"));
+      row.append(element("p", notes[status] + qualifier, "sentence-note"));
     }
     row.append(...footnotes.map(renderReadingSource));
     if (sentence.dictionary?.length) {
@@ -681,7 +685,7 @@ function renderDocument(doc) {
         const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
         const item = element("li", undefined, proposed ? "dictionary-proposed" : "dictionary-registered");
         const text = (proposed ? "登録候補" : "辞書登録済み") + " · " + term + "（" + entry.reading + "）";
-        item.append(dictionaryBadge(entry, text, editing && !restoring));
+        item.append(dictionaryBadge(entry, text, annotationEditing));
         entries.append(item);
       }
       row.append(entries);
