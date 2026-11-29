@@ -623,17 +623,20 @@ function renderDocument(doc) {
   header.append(heading);
   if (editing) header.append(scopeActions(doc));
   for (const original of doc.sentences) {
-    const saved = original.status.startsWith("skip_") ? original.restorable : null;
-    const restoring = editing && saved && edits.get(doc.number + ":" + original.number + ":scope")?.op === "unskip";
-    const sentence = saved ? {...original, ...saved, status: restoring ? saved.status : original.status} : original;
+    const skipped = original.status.startsWith("skip_");
+    const saved = skipped ? original.restorable : null;
+    const restoring = editing && skipped && edits.get(doc.number + ":" + original.number + ":scope")?.op === "unskip";
+    const restoredStatus = original.status_before_skip ?? saved?.status ?? (original.units ? "draft" : "boundary_review");
+    const sentence = saved || restoring ?
+      {...original, ...saved, status: restoring ? restoredStatus : original.status} : original;
     const annotationStatus = saved?.status ?? sentence.status;
-    const annotationEditing = editing && !saved;
+    const annotationEditing = editing && !saved && !restoring;
     if (sentence.status === "excluded") {
       if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
       continue;
     }
     if (detail && !sentence.detail?.length) continue;
-    const hasChange = sentence.dictionary?.length || sentence.units?.some(unit =>
+    const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || sentence.units?.some(unit =>
       unit.changes.length || unit.review.length || unit.web_evidence);
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
