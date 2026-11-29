@@ -218,6 +218,24 @@ function staleIssue(session) {
   return actions ? currentHistoryActions(actions).length !== actions.length : staleDocuments(session, index).length > 0;
 }
 
+function renderDictionaryFindings(findings) {
+  const box = element("div", undefined, "dictionary-history-findings");
+  const changes = element("dl");
+  for (const finding of findings ?? []) {
+    const tokens = units => units.map(unit => {
+      if (typeof unit === "string") return unit;
+      const [surface, reading] = unit;
+      return reading ? surface + "（" + reading + "）" : surface;
+    }).join("｜");
+    changes.append(element("dt", "文書 " + displayNumber(finding.document) + " · 文 " + finding.sentence),
+      element("dd", "登録前　" + tokens(finding.before)),
+      element("dd", "登録後　" + tokens(finding.after)),
+      element("dd", finding.reason));
+  }
+  box.append(changes);
+  return box;
+}
+
 function renderDictionaryHistory(focus) {
   const entries = index.dictionary_history ?? [];
   const drafts = new Map(currentHistoryActions(preferences.dictionaryDraft ?? []).map(action => [action.id, action]));
@@ -227,14 +245,18 @@ function renderDictionaryHistory(focus) {
   $("dictionary-history-status").textContent = drafts.size ? drafts.size + " 件の変更を準備中" :
     entries.length ? entries.length + " 件" : "登録履歴はありません。";
   $("dictionary-issue").disabled = !sessionStore.writable || historyPreparing || !drafts.size;
-  const labels = {registered: "登録", disabled: "無効化", enabled: "再有効化"};
+  const labels = {registered: "登録", disabled: "無効化", enabled: "再有効化", rejected: "Sudachi比較で登録保留"};
   $("dictionary-history-entries").replaceChildren(...entries.map(entry => {
     const item = element("li");
     const head = element("div", undefined, "dictionary-history-head");
     const pendingAction = pending.get(entry.id);
     const requested = drafts.get(entry.id) ?? pendingAction;
     const disabled = requested?.disabled ?? entry.disabled;
-    const label = disabled ? "再有効化" : "今後の解析で無効化";
+    const latest = entry.events.at(-1);
+    const held = entry.disabled && latest?.action === "rejected";
+    const acknowledgement = entry.id + ":" + entry.revision;
+    const showNotice = held && !(preferences.dictionaryNoticesRead ?? []).includes(acknowledgement);
+    const label = disabled ? (held ? "再登録" : "再有効化") : "今後の解析で無効化";
     const toggle = button("⊘", () => {
       if (historyPreparing) return;
       if (drafts.has(entry.id)) drafts.delete(entry.id);
@@ -248,9 +270,15 @@ function renderDictionaryHistory(focus) {
     toggle.setAttribute("aria-pressed", String(disabled));
     toggle.disabled = !sessionStore.writable || historyPreparing || Boolean(pendingAction);
     const pos = entry.pos.filter(part => part !== "*").join("・");
-    const status = requested ? (requested.disabled ? "無効化" : "再有効化") +
-      (pendingAction ? " · 適用待ち" : " · 未提出") : entry.disabled ? "無効" : "有効";
-    head.append(toggle, element("strong", entry.surface, "dictionary-history-word"),
+    const status = requested ? (requested.disabled ? "無効化" : held ? "再登録" : "再有効化") +
+      (pendingAction ? " · 適用待ち" : " · 未提出") : held ? "登録保留" : entry.disabled ? "無効" : "有効";
+    head.append(toggle);
+    if (showNotice) {
+      const marker = element("span", "！", "dictionary-history-alert");
+      marker.title = "Sudachi比較で保留された項目";
+      head.append(marker);
+    }
+    head.append(element("strong", entry.surface, "dictionary-history-word"),
       element("span", entry.reading), element("span", pos, "dictionary-history-meta"),
       element("span", status, "dictionary-history-meta"));
     item.append(head);
@@ -258,7 +286,9 @@ function renderDictionaryHistory(focus) {
     const summary = element("summary", "ⓘ");
     summary.setAttribute("aria-label", entry.surface + "の登録経緯");
     const events = element("ul", undefined, "dictionary-history-events");
-    if (entry.events[0]?.action !== "registered") events.append(element("li", "既存の辞書項目 · 登録時の記録なし"));
+    if (!["registered", "rejected"].includes(entry.events[0]?.action)) {
+      events.append(element("li", "既存の辞書項目 · 登録時の記録なし"));
+    }
     if (entry.forms > 1) events.append(element("li", "活用形を含む " + entry.forms + " 形"));
     for (const event of entry.events) {
       const line = element("li", labels[event.action] + " · " + new Date(event.date).toLocaleDateString("ja-JP"));
@@ -277,10 +307,23 @@ function renderDictionaryHistory(focus) {
         }
         line.append(sources);
       }
+      if (event.findings?.length) line.append(renderDictionaryFindings(event.findings));
       events.append(line);
     }
     info.append(summary, events);
     item.append(info);
+    if (showNotice) {
+      const notice = renderDictionaryFindings(latest.findings);
+      notice.prepend(element("strong", "Sudachi比較で登録を保留しました"));
+      const dismiss = button("OK", () => {
+        savePreferences({dictionaryNoticesRead: [...(preferences.dictionaryNoticesRead ?? []), acknowledgement]});
+        renderDictionaryHistory(entry.id);
+      }, "通知を閉じる");
+      dismiss.disabled = !sessionStore.writable;
+      notice.classList.add("dictionary-history-notice");
+      notice.append(dismiss);
+      item.append(notice);
+    }
     return item;
   }));
   if (focus) $("dictionary-history-entries").querySelector('[data-entry="' + CSS.escape(focus) + '"]')?.focus();

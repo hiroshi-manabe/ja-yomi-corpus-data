@@ -195,6 +195,16 @@ rt { font-size: .49em; user-select: none; }
 .dictionary-history-head .scope-toggle { width: 34px; padding: 0; font-size: 1.1rem; }
 .dictionary-history-events { margin-top: 4px; font-size: .85rem; }
 .dictionary-history-events ul { padding-inline-start: 1.4em; }
+.dictionary-history-alert { color: var(--exclusion-ink); font-weight: 700; }
+.dictionary-history-findings { overflow-wrap: anywhere; font-size: .86rem; }
+.dictionary-history-findings dl { margin: 4px 0; }
+.dictionary-history-findings dt { font-weight: 650; margin-top: 6px; }
+.dictionary-history-findings dd { margin-inline-start: 0; }
+.dictionary-history-notice {
+  margin-top: 8px; padding: 8px 10px; border-inline-start: 3px solid var(--changed-line);
+  background: var(--changed-sheet);
+}
+.dictionary-history-notice button { min-height: 28px; margin-top: 3px; }
 .editor { padding: 10px; background: var(--paper); border-radius: 5px; }
 .editor .actions { margin-top: 6px; }
 .editor .warning { color: #853318; }
