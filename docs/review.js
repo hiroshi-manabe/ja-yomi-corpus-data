@@ -309,13 +309,16 @@ function bindRuby(node, control) {
   let timeout, long = false;
   function stop() { clearTimeout(timeout); }
   node.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.target.closest(".reading-split-toggle")) return;
     long = false;
     timeout = setTimeout(() => { long = true; control.clear(); }, 520);
   });
   for (const event of ["pointerup", "pointercancel", "pointerleave"]) node.addEventListener(event, stop);
-  node.addEventListener("click", () => { if (!long) control.next(); });
+  node.addEventListener("click", event => {
+    if (!long && !event.target.closest(".reading-split-toggle")) control.next();
+  });
   node.addEventListener("keydown", event => {
+    if (event.target.closest(".reading-split-toggle")) return;
     if (["Enter", " ", "Delete", "Backspace"].includes(event.key)) {
       event.preventDefault();
       if (["Delete", "Backspace"].includes(event.key)) control.clear();
@@ -328,9 +331,18 @@ function alwaysHighlightReading(unit) {
   return unit.surface === "行って" || (unit.surface === "方" && unit.context_reading !== unit.reading);
 }
 
-function renderUnit(doc, sentence, unit, editing, footnotes) {
+function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const box = element("span", undefined, "unit");
   const chars = [...unit.surface];
+  function appendSurface(container, start, end) {
+    let cursor = start;
+    for (const {cut, node} of markers) {
+      if (cut < start || cut >= end) continue;
+      container.append(groupText(chars.slice(cursor, cut).join("")), node);
+      cursor = cut;
+    }
+    container.append(groupText(chars.slice(cursor, end).join("")));
+  }
   const alwaysHighlight = alwaysHighlightReading(unit);
   if (unit.changes.length || alwaysHighlight) {
     box.classList.add("stage-change");
@@ -340,7 +352,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes) {
   }
   if (unit.review.length) box.classList.add("reading-review");
   if (!unit.target) {
-    box.append(groupText(unit.surface));
+    appendSurface(box, 0, chars.length);
     return box;
   }
   const control = editing ? readingChoice(doc, sentence, unit, 0) : {
@@ -354,9 +366,9 @@ function renderUnit(doc, sentence, unit, editing, footnotes) {
     voiceGroups.some(group => group.includes(kana[0]) && group.includes(control.displayed[0])));
   let end = 0;
   for (const [i, [start, stop, reading]] of pieces.entries()) {
-    box.append(groupText(chars.slice(end, start).join("")));
+    appendSurface(box, end, start);
     const ruby = element("ruby", undefined, editing ? "ruby-control" : undefined);
-    ruby.append(groupText(chars.slice(start, stop).join("")));
+    appendSurface(ruby, start, stop);
     const rt = element("rt");
     if (reading && pair && start === 0) rt.append(element("span", hiragana(reading[0]), "voicing"), hiragana(reading.slice(1)));
     else rt.textContent = reading ? hiragana(reading) : "―";
@@ -366,20 +378,21 @@ function renderUnit(doc, sentence, unit, editing, footnotes) {
       end = stop;
       continue;
     }
-    ruby.setAttribute("role", "button");
-    ruby.tabIndex = 0;
-    ruby.dataset.focus = control.key + ":" + i;
+    const trigger = markers.some(marker => start <= marker.cut && marker.cut < stop) ? rt : ruby;
+    trigger.setAttribute("role", "button");
+    trigger.tabIndex = 0;
+    trigger.dataset.focus = control.key + ":" + i;
     const position = 1 + control.choices.indexOf(control.displayed);
     const description = chars.slice(start, stop).join("") + "・" +
       (control.displayed ? hiragana(control.displayed) + " " + position + "/" + control.choices.length : "読みなし");
-    ruby.title = description + (box.title ? " · " + box.title : "") + " · クリックで変更、長押しで消去";
-    ruby.setAttribute("aria-label", ruby.title);
+    trigger.title = description + (box.title ? " · " + box.title : "") + " · クリックで変更、長押しで消去";
+    trigger.setAttribute("aria-label", trigger.title);
     if (edits.has(control.key)) ruby.classList.add(control.displayed ? "edited" : "cleared");
     bindRuby(ruby, readingChoice(doc, sentence, unit, i));
     box.append(ruby);
     end = stop;
   }
-  box.append(groupText(chars.slice(end).join("")));
+  appendSurface(box, end, chars.length);
   const evidence = unit.web_evidence;
   if (evidence && control.displayed === evidence.reading) {
     const mark = "*" + (footnotes.length + 1);
@@ -433,6 +446,57 @@ function setBoundaryJoinToggle(control, joined) {
   control.setAttribute("aria-pressed", String(Boolean(joined)));
 }
 
+function readingSplits(unit) {
+  return (unit.split_suggestions ?? []).flatMap(({units: parts}, choice) =>
+    parts.map(part => part.reading).join("") === unit.reading ? [{parts, choice}] : []);
+}
+
+function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
+  const options = readingSplits(unit);
+  if (!options.length) return renderUnit(doc, sentence, unit, editing, footnotes);
+  const scope = doc.number + ":" + sentence.number;
+  const rubyEdit = edits.get(scope + ":" + unit.start);
+  const key = scope + ":" + unit.start + ":split";
+  const canToggle = editing && !rubyEdit && edits.get(doc.number + ":0:scope")?.op !== "skip" &&
+    edits.get(scope + ":scope")?.op !== "skip";
+  const split = canToggle && options.find(option => option.choice === edits.get(key)?.choice);
+  function marker(option, selected) {
+    const description = option.parts.map(part => part.surface + "（" + hiragana(part.reading) + "）").join("｜");
+    const label = "区切りを切り替え · " + description;
+    if (!canToggle) {
+      const node = element("span", "[=]", "tentative-separator");
+      node.title = label;
+      return node;
+    }
+    const focus = key + ":" + option.choice;
+    const node = button(selected ? "[/]" : "[=]", () => {
+      record(key, selected ? null : {op: "split_reading", doc: doc.number, sentence: sentence.number,
+        span: [unit.start, unit.end], choice: option.choice});
+      draw(focus);
+    }, label);
+    node.className = "boundary-join-toggle reading-split-toggle";
+    node.dataset.focus = focus;
+    node.setAttribute("aria-label", label);
+    node.setAttribute("aria-pressed", String(selected));
+    return node;
+  }
+  if (!split) {
+    const markers = options.map(option => ({cut: [...option.parts[0].surface].length, node: marker(option, false)}))
+      .sort((a, b) => a.cut - b.cut);
+    return renderUnit(doc, sentence, unit, editing, footnotes, markers);
+  }
+  const fragment = document.createDocumentFragment();
+  let start = unit.start;
+  for (const [i, part] of split.parts.entries()) {
+    if (i) fragment.append(marker(split, true));
+    const end = start + [...part.surface].length;
+    fragment.append(renderUnit(doc, sentence, {...part, start, end, target: Boolean(part.ruby?.length),
+      ruby: part.ruby ?? [], choices: [], changes: ["Boundary correction"], review: unit.review}, false, footnotes));
+    start = end;
+  }
+  return fragment;
+}
+
 function renderTentativeBoundary({units, spans, joins = []}, editing, completed) {
   const fragment = document.createDocumentFragment();
   for (const [i, [start, end, surface]] of units.entries()) {
@@ -462,7 +526,7 @@ function renderBoundaryReadings(doc, sentence, editing, footnotes) {
     const left = units[i], right = units[i + 1];
     const rule = choices.get(right?.start);
     if (!rule) {
-      const rendered = renderUnit(doc, sentence, left, editing, footnotes);
+      const rendered = renderReadingSplit(doc, sentence, left, editing, footnotes);
       if (!choices.size && spans.some(([a, b]) => left.start < b && a < left.end)) {
         rendered.classList.add("tentative-target");
       }
@@ -657,13 +721,17 @@ function renderDocument(doc) {
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
     const annotationEditing = editing && !saved && !restoring;
+    const editKey = doc.number + ":" + sentence.number + ":line";
+    const splitSuggestions = sentence.units?.some(unit => readingSplits(unit).length);
+    const pendingSplit = splitSuggestions && sentence.units.some(unit =>
+      edits.has(doc.number + ":" + sentence.number + ":" + unit.start + ":split"));
     if (sentence.status === "excluded") {
       if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
       continue;
     }
     if (detail && !sentence.detail?.length) continue;
-    const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || sentence.units?.some(unit =>
-      unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
+    const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || splitSuggestions ||
+      sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
     if (showSearch?.get(doc.number)?.has(sentence.number)) row.classList.add("search-hit");
@@ -676,7 +744,7 @@ function renderDocument(doc) {
     if (tentative && (sentence.units || completed)) text.classList.add("boundary-guide");
     const actions = editing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
-    if (annotationEditing && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
+    if (annotationEditing && !pendingSplit && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
       const key = doc.number + ":" + sentence.number + ":line";
       actions.prepend(button("⚒", () => {
         const tentative = sentence.tentative_boundary?.units.map(([, , surface]) => ({surface}));
@@ -688,10 +756,11 @@ function renderDocument(doc) {
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
     const footnotes = [];
+    const readingEditing = annotationEditing && !(splitSuggestions && (editors.has(editKey) || edits.has(editKey)));
     if (sentence.units && tentative && !completed) {
-      text.append(renderBoundaryReadings(doc, sentence, annotationEditing, footnotes));
+      text.append(renderBoundaryReadings(doc, sentence, readingEditing, footnotes));
     } else if (sentence.units) {
-      for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, annotationEditing, footnotes));
+      for (const unit of sentence.units) text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
     } else if (tentative) {
       text.append(renderTentativeBoundary(tentative, annotationEditing, completed));
     } else {
@@ -726,7 +795,6 @@ function renderDocument(doc) {
       const span = item.span ? [...sentence.text].slice(...item.span).join("") + " · " : "";
       row.append(element("p", span + item.note_ja + (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
     }
-    const editKey = doc.number + ":" + sentence.number + ":line";
     if (editing && (editors.has(editKey) || edits.get(editKey)?.units)) row.append(editorView(doc, sentence, detail));
     section.append(row);
   }
@@ -930,7 +998,9 @@ async function prepareIssue(event) {
     if (!canEdit() || activeSession.id !== session.id) return;
     const candidateKeys = new Set(submitted.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed").map(dictionaryKey))));
-    const operations = [...edits.values()];
+    const operations = [...edits.values()].filter(op => op.op !== "split_reading" ||
+      (edits.get(op.doc + ":0:scope")?.op !== "skip" &&
+       edits.get(op.doc + ":" + op.sentence + ":scope")?.op !== "skip"));
     if (session.queue === "bulk") for (const doc of submitted) {
       if (edits.get(doc.number + ":0:scope")?.op === "skip") continue;
       for (const row of doc.sentences) {
