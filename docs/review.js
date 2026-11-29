@@ -951,10 +951,13 @@ function renderDocument(doc) {
   heading.append(title, view);
   header.append(heading);
   if (editing) header.append(scopeActions(doc));
+  const documentAction = editing ? edits.get(doc.number + ":0:scope")?.op : undefined;
+  const documentSkipped = documentAction === "skip" || (doc.skipped && documentAction !== "unskip");
   for (const original of doc.sentences) {
     const skipped = original.status.startsWith("skip_");
     const saved = skipped ? original.restorable : null;
-    const restoring = editing && skipped && edits.get(doc.number + ":" + original.number + ":scope")?.op === "unskip";
+    const sentenceAction = editing ? edits.get(doc.number + ":" + original.number + ":scope")?.op : undefined;
+    const restoring = skipped && sentenceAction === "unskip";
     const sentence = restoring ? restoredSentence(original) :
       saved ? {...original, ...saved, status: original.status} : original;
     const annotationStatus = saved?.status ?? sentence.status;
@@ -976,7 +979,7 @@ function renderDocument(doc) {
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
     if (showSearch?.get(doc.number)?.has(sentence.number)) row.classList.add("search-hit");
-    if (sentence.status.startsWith("skip_")) row.classList.add("skipped");
+    if (documentSkipped || sentenceAction === "skip" || sentence.status.startsWith("skip_")) row.classList.add("skipped");
     else if (!hasChange && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
     const line = element("div", undefined, "line");
     const label = element("a", String(sentence.number), "id");
