@@ -324,12 +324,17 @@ function bindRuby(node, control) {
   });
 }
 
+const alwaysHighlightReadings = new Set(["方", "行って"]);
+
 function renderUnit(doc, sentence, unit, editing, footnotes) {
   const box = element("span", undefined, "unit");
   const chars = [...unit.surface];
-  if (unit.changes.length) {
+  const alwaysHighlight = alwaysHighlightReadings.has(unit.surface);
+  if (unit.changes.length || alwaysHighlight) {
     box.classList.add("stage-change");
-    box.title = unit.changes.join(" / ") + " · " + unit.start + "–" + unit.end;
+    const reasons = [...unit.changes];
+    if (alwaysHighlight) reasons.push("Reading marked for review");
+    box.title = reasons.join(" / ") + " · " + unit.start + "–" + unit.end;
   }
   if (unit.review.length) box.classList.add("reading-review");
   if (!unit.target) {
@@ -637,7 +642,7 @@ function renderDocument(doc) {
     }
     if (detail && !sentence.detail?.length) continue;
     const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || sentence.units?.some(unit =>
-      unit.changes.length || unit.review.length || unit.web_evidence);
+      unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReadings.has(unit.surface));
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
     if (showSearch?.get(doc.number)?.has(sentence.number)) row.classList.add("search-hit");
