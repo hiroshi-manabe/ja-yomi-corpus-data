@@ -77,7 +77,6 @@ textarea { display: block; width: 100%; padding: 10px; border: 1px solid var(--l
 #reader { --typeface: var(--mincho); --body-size: 25px; --nonkana: 1; }
 #reader[data-font=gothic] { --typeface: var(--gothic); }
 #reader[data-font=mixed] .nonkana { font-family: var(--gothic); }
-#reader.spaces .text:not(.boundary-guide) .unit + .unit { margin-inline-start: .24em; }
 .document { background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; overflow: clip; margin-bottom: 15px; }
 .document h2 { font: 650 1.1rem/1.2 system-ui, var(--gothic); margin: 0; }
 .document > header {
@@ -145,7 +144,7 @@ rt { font-size: .49em; user-select: none; }
 .reading-source { font-size: .78rem; line-height: 1.5; scroll-margin-block-start: 5rem; }
 .tentative-separator { color: var(--muted); font: .6em/1 var(--gothic); padding-inline: .06em; }
 .tentative-target { text-decoration: underline dotted var(--focus) 2px; text-underline-offset: .22em; }
-.boundary-guide .unit + .unit::before {
+:is(#reader.spaces, .boundary-guide) .unit + .unit::before {
   content: ""; display: inline-block; height: .42em; vertical-align: .08em;
   margin-inline: .09em; border-inline-start: 1px solid #a2aaa0;
 }
