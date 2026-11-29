@@ -403,13 +403,41 @@ function renderReadingSource(note) {
   return line;
 }
 
-function renderTentativeBoundary({units, spans}) {
+function boundaryJoinToggle(rule, editing) {
+  if (!editing) return element("span", "[/]", "tentative-separator");
+  const label = "区切りを残す／結合する";
+  const control = button("[/]", () => {
+    if (!canEdit()) return;
+    const joins = new Set(activeSession.boundaryJoins);
+    if (!joins.delete(rule)) joins.add(rule);
+    if (!replaceSession({...activeSession, boundaryJoins: [...joins]})) return;
+    for (const copy of reader.querySelectorAll(".boundary-join-toggle")) {
+      if (copy.dataset.joinRule === rule) setBoundaryJoinToggle(copy, joins.has(rule));
+    }
+  }, label);
+  control.className = "boundary-join-toggle";
+  control.dataset.joinRule = rule;
+  control.setAttribute("aria-label", label);
+  setBoundaryJoinToggle(control, activeSession.boundaryJoins?.includes(rule));
+  return control;
+}
+
+function setBoundaryJoinToggle(control, joined) {
+  control.textContent = joined ? "[=]" : "[/]";
+  control.setAttribute("aria-pressed", String(Boolean(joined)));
+}
+
+function renderTentativeBoundary({units, spans, joins = []}, editing) {
   const fragment = document.createDocumentFragment();
   for (const [i, [start, end, surface]] of units.entries()) {
     if (i) {
-      const separator = element("span", "｜", "tentative-separator");
-      separator.setAttribute("aria-hidden", "true");
-      fragment.append(separator);
+      const choice = joins.find(item => item.cut === start);
+      if (choice) fragment.append(boundaryJoinToggle(choice.rule, editing));
+      else {
+        const separator = element("span", "｜", "tentative-separator");
+        separator.setAttribute("aria-hidden", "true");
+        fragment.append(separator);
+      }
     }
     const unit = element("span", undefined, "tentative-unit");
     unit.classList.toggle("tentative-target", spans.some(([a, b]) => start < b && a < end));
@@ -596,7 +624,7 @@ function renderDocument(doc) {
     const footnotes = [];
     if (sentence.units) for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing, footnotes));
     else if (sentence.status === "boundary_review" && sentence.tentative_boundary) {
-      text.append(renderTentativeBoundary(sentence.tentative_boundary));
+      text.append(renderTentativeBoundary(sentence.tentative_boundary, editing));
     }
     else text.append(groupText(sentence.text));
     line.append(label, text);
@@ -827,7 +855,21 @@ async function prepareIssue(event) {
     if (!canEdit() || activeSession.id !== session.id) return;
     const candidateKeys = new Set(submitted.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed").map(dictionaryKey))));
-    const submission = prepareSubmission(session, chosen, [...edits.values()], candidateKeys);
+    const operations = [...edits.values()];
+    if (session.queue === "bulk") for (const doc of submitted) {
+      if (edits.get(doc.number + ":0:scope")?.op === "skip") continue;
+      for (const row of doc.sentences) {
+        if (row.status !== "boundary_review" || !row.tentative_boundary?.joins?.length ||
+            edits.get(doc.number + ":" + row.number + ":scope")?.op === "skip" ||
+            edits.has(doc.number + ":" + row.number + ":line")) continue;
+        const rules = new Set(row.tentative_boundary.joins.map(choice => choice.rule));
+        for (const rule of rules) operations.push({
+          op: "resolve_boundary", doc: doc.number, sentence: row.number, rule,
+          join: Boolean(activeSession.boundaryJoins?.includes(rule))
+        });
+      }
+    }
+    const submission = prepareSubmission(session, chosen, operations, candidateKeys);
     const prepared = {...session, id: crypto.randomUUID(), phase: "prepared", ...submission,
                       docs: session.docs.filter(doc => chosen.has(doc.number)), edits: [], editors: []};
     const remaining = {...session, docs: session.docs.filter(doc => !chosen.has(doc.number)),

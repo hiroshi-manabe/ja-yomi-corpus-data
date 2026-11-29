@@ -153,6 +153,10 @@ rt { font-size: .49em; user-select: none; }
 .reading-source { font-size: .78rem; line-height: 1.5; scroll-margin-block-start: 5rem; }
 .tentative-separator { color: var(--muted); font: .6em/1 var(--gothic); padding-inline: .06em; }
 .tentative-target { text-decoration: underline dotted var(--focus) 2px; text-underline-offset: .22em; }
+.boundary-join-toggle {
+  min-height: 28px; padding: 1px 4px; font: 650 .65em/1 system-ui, var(--gothic);
+  margin-inline: 2px; vertical-align: .12em;
+}
 .dictionary-notes { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 2px 45px; padding: 0; list-style: none; }
 .dictionary-notes li { padding: 1px 6px; border-radius: 4px; background: #eeeee6; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
 .dictionary-notes .dictionary-proposed { background: #f8ebd5; color: #654822; }
