@@ -50,15 +50,19 @@ function activeEntries({includeHiddenExcluded = false} = {}) {
   return showSearch ? active.filter(doc => showSearch.has(doc.number)) : active;
 }
 
+function displayNumber(number) {
+  return index.documents.find(doc => doc.number === number)?.display_number ?? number;
+}
+
 function loadDoc(number) {
   const revision = index.documents.find(doc => doc.number === number)?.revision;
   const key = number + ":" + revision;
   if (!documents.has(key)) {
     const request = fetch("documents/" + number + ".json?rev=" + encodeURIComponent(revision)).then(response => {
-      if (!response.ok) throw new Error("文書 " + number + " を読み込めませんでした。");
+      if (!response.ok) throw new Error("文書 " + displayNumber(number) + " を読み込めませんでした。");
       return response.json();
     }).then(doc => {
-      if (doc.revision !== revision) throw new Error("文書 " + number + " が更新されました。ページを再読み込みしてください。");
+      if (doc.revision !== revision) throw new Error("文書 " + displayNumber(number) + " が更新されました。ページを再読み込みしてください。");
       return doc;
     }).catch(error => {
       documents.delete(key);
@@ -136,7 +140,7 @@ function canEdit() {
 
 function selectionDescription(docs) {
   const ranges = [];
-  for (const {number} of docs) {
+  for (const number of docs.map(doc => displayNumber(doc.number)).sort((a, b) => a - b)) {
     const last = ranges.at(-1);
     if (last && last[1] === number - 1) last[1] = number;
     else ranges.push([number, number]);
@@ -157,7 +161,7 @@ function renderWorkControls() {
     || reader.getAttribute("aria-busy") === "true";
   $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden = !activeSession;
   $("submit").disabled = !reviewLoaded || !canEdit() || (mode === "completed" && !edits.size);
-  if (stale.length) notice("文書 " + stale.join("、") + " が更新されました。この作業の編集と提出は停止しています。");
+  if (stale.length) notice("文書 " + stale.map(displayNumber).join("、") + " が更新されました。この作業の編集と提出は停止しています。");
   else if (!sessionStore?.writable) notice("このタブはプレビュー専用です。作業は先に開いたタブで続けてください。");
   else if (overlap) notice("中断中またはイシュー準備済みの文書を選択から外してください。");
 }
@@ -172,7 +176,7 @@ function renderSavedSessions() {
     const name = (prepared ? "イシュー準備済み" : session.phase === "active" ? "作業中" : "中断中") +
       " · 文書 " + selectionDescription(session.docs);
     const label = element("div", name, "session-label");
-    if (stale.length) label.append(element("small", "更新あり · 文書 " + stale.join("、")));
+    if (stale.length) label.append(element("small", "更新あり · 文書 " + stale.map(displayNumber).join("、")));
     const actions = element("div", undefined, "actions");
     const action = button(prepared ? "イシュー本文を表示" : "再開", () => {
       if (prepared) reopenPreparedIssue(session);
@@ -219,21 +223,22 @@ function renderIndex() {
   page = Math.min(page, pages - 1);
   const visible = paged ? entries.slice(page * perPage, (page + 1) * perPage) : entries;
   $("numbers").replaceChildren(...visible.map(doc => {
-    const node = button(String(doc.number), () => {
+    const labelNumber = doc.display_number ?? doc.number;
+    const node = button(String(labelNumber), () => {
       const remove = selected.has(doc.number);
       navigateSelection(() => {
         if (remove) selected.delete(doc.number);
         else selected.add(doc.number);
         draw();
       });
-    }, "文書 " + doc.number + " · " + (doc.state === "excluded" ? "除外済み" : doc.count + " 文"));
+    }, "文書 " + labelNumber + " · " + (doc.state === "excluded" ? "除外済み" : doc.count + " 文"));
     if (doc.state === "excluded") node.classList.add("excluded-number");
     const reservation = reserved(doc.number);
     if (reservation) {
       node.classList.add("reserved-number");
       const label = reservation.phase === "prepared" ? "イシュー準備済み" :
         reservation.phase === "active" ? "作業中" : "中断中の作業";
-      node.setAttribute("aria-label", doc.number + " · " + label);
+      node.setAttribute("aria-label", labelNumber + " · " + label);
       node.title += " · " + label;
     }
     node.setAttribute("aria-pressed", selected.has(doc.number));
@@ -484,7 +489,7 @@ function renderDocument(doc) {
   const header = element("header", undefined, "toolbar");
   const detail = doc.state === "detail";
   const editing = canEdit();
-  const title = element("h2", "文書 " + doc.number);
+  const title = element("h2", "文書 " + displayNumber(doc.number));
   section.append(header);
   if (doc.state === "excluded") {
     header.append(title);
@@ -739,7 +744,7 @@ async function confirmIssue() {
       const choice = element("input");
       choice.type = "checkbox";
       choice.value = doc.number;
-      label.append(choice, " 文書 " + doc.number + (changedDocs.has(doc.number) ? " · 修正あり" : ""));
+      label.append(choice, " 文書 " + displayNumber(doc.number) + (changedDocs.has(doc.number) ? " · 修正あり" : ""));
       return label;
     }));
     $("issue-error").textContent = "";
@@ -818,7 +823,7 @@ function showPreparedIssue(session, open = false) {
   $("issue-link").href = url;
   $("issue-link").hidden = Boolean(stale.length);
   if (stale.length) {
-    notice("文書 " + stale.join("、") + " が更新されました。保存した本文を確認できます。");
+    notice("文書 " + stale.map(displayNumber).join("、") + " が更新されました。保存した本文を確認できます。");
   } else if (open) {
     window.open(url, "_blank", "noopener");
     copyIssueText();
@@ -925,9 +930,11 @@ function configure() {
   $("clear-selection").addEventListener("click", () => navigateSelection(() => { selected.clear(); draw(); }));
   $("jump").addEventListener("submit", async event => {
     event.preventDefault();
-    const number = Number($("document-number").value);
-    const position = activeEntries().findIndex(doc => doc.number === number);
-    if (position < 0) { $("status").textContent = "この一覧に文書 " + number + " はありません。"; return; }
+    const requested = Number($("document-number").value);
+    const entries = activeEntries();
+    const position = entries.findIndex(doc => (doc.display_number ?? doc.number) === requested);
+    if (position < 0) { $("status").textContent = "この一覧に文書 " + requested + " はありません。"; return; }
+    const {number} = entries[position];
     if (activeSession && selected.has(number)) {
       $("document-" + number)?.scrollIntoView();
       return;
