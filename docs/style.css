@@ -5,7 +5,9 @@
   --ink: #222b27;
   --muted: #535e57;
   --skip-ink: #6b746b;
-  --skip-sheet: #faf9f4;
+  --skip-sheet: #f4f5f1;
+  --changed-sheet: #fdf8ef;
+  --changed-line: #c39764;
   --exclusion-ink: #823a39;
   --exclusion-line: #dfb9b4;
   --exclusion-sheet: #faeeec;
@@ -107,6 +109,8 @@ textarea { display: block; width: 100%; padding: 10px; border: 1px solid var(--l
 .sentence { padding: 7px 15px 9px; border-bottom: 1px solid #eeeee6; }
 .sentence:last-child { border-bottom: 0; }
 .sentence.search-hit { background: #fef4d8; }
+.highlight .sentence:not(.unchanged, .skipped) { box-shadow: inset 3px 0 var(--changed-line); }
+.highlight .sentence:not(.unchanged, .skipped, .search-hit) { background: var(--changed-sheet); }
 .line { display: grid; grid-template-columns: 4ch minmax(0, 1fr) auto; gap: 9px; align-items: baseline; }
 .id, .sentence-note, #selection-count { color: var(--muted); font-size: .83rem; font-variant-numeric: tabular-nums; }
 .id { text-decoration: none; }
@@ -122,7 +126,7 @@ rt { font-size: .49em; user-select: none; }
 .voicing { font-size: 1.23em; border-bottom: 1px solid currentColor; }
 .highlight .stage-change {
   background:
-    linear-gradient(#c39764, #c39764) center bottom / calc(100% - .14em) 2px no-repeat,
+    linear-gradient(var(--changed-line), var(--changed-line)) center bottom / calc(100% - .14em) 2px no-repeat,
     linear-gradient(#f3e7d6, #f3e7d6) center / calc(100% - .14em) 100% no-repeat;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
