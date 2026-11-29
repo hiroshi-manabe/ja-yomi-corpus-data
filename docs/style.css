@@ -134,7 +134,8 @@ rt { font-size: .49em; user-select: none; }
 .edited { background: var(--accent-soft); }
 .cleared { border-bottom: 2px dashed var(--focus); }
 .sentence.skipped:not(.search-hit) { background: var(--skip-sheet); }
-.skipped .text, .skipped .id, .skipped .sentence-note { color: var(--skip-ink); }
+.skipped .text { color: #6d756c; }
+.skipped .id, .skipped .sentence-note { color: var(--skip-ink); }
 .excluded-document { border-color: var(--exclusion-line); }
 #reader .excluded-document > header, .excluded-placeholder { color: var(--exclusion-ink); background: var(--exclusion-sheet); }
 .excluded-placeholder {
