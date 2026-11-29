@@ -32,7 +32,7 @@ export function staleDocuments(session, index) {
   return session.docs.filter(doc => revisions.get(doc.number) !== doc.revision).map(doc => doc.number);
 }
 
-export function prepareSubmission(session, selected, edits) {
+export function prepareSubmission(session, selected, edits, candidateKeys = new Set()) {
   const pending = edits.filter(op => selected.has(op.doc));
   if (session.mode === "in-progress") {
     for (const doc of session.docs) {
@@ -60,5 +60,8 @@ export function prepareSubmission(session, selected, edits) {
       return publicOperation;
     }),
   };
+  if (session.mode === "in-progress" && candidateKeys.size) {
+    payload.dictionary_review = {disabled: (session.dictionaryDisabled ?? []).filter(key => candidateKeys.has(key))};
+  }
   return {payload, privateNotes};
 }

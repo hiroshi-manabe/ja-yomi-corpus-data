@@ -149,6 +149,16 @@ rt { font-size: .49em; user-select: none; }
 .dictionary-notes { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 2px 45px; padding: 0; list-style: none; }
 .dictionary-notes li { padding: 1px 6px; border-radius: 4px; background: #eeeee6; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
 .dictionary-notes .dictionary-proposed { background: #f8ebd5; color: #654822; }
+.dictionary-proposed:has(.dictionary-toggle) { padding: 0; background: none; }
+.dictionary-notes .dictionary-toggle {
+  min-height: 28px; padding: 1px 6px; font: inherit; text-align: start; overflow-wrap: anywhere;
+}
+.dictionary-notes .dictionary-toggle[aria-pressed=true] {
+  color: #654822; background: #f8ebd5; border-color: #d8c39c;
+}
+.dictionary-notes .dictionary-toggle[aria-pressed=false] {
+  color: var(--muted); border-style: dashed; text-decoration: line-through;
+}
 .editor { padding: 10px; background: var(--paper); border-radius: 5px; }
 .editor .actions { margin-top: 6px; }
 .editor .warning { color: #853318; }
