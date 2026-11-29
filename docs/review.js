@@ -461,7 +461,7 @@ function scopeActions(doc, sentence = null) {
     }));
   }
   if (sentence?.status.startsWith("skip_") || doc.skipped) {
-    box.append(button("スキップ解除", () => {
+    box.append(button(existing === "unskip" ? "スキップ解除を取消" : "スキップ解除", () => {
       record(scope, existing === "unskip" ? null : {op: "unskip", ...data});
       draw();
     }));
@@ -591,7 +591,10 @@ function renderDocument(doc) {
   heading.append(title, view);
   header.append(heading);
   if (editing) header.append(scopeActions(doc));
-  for (const sentence of doc.sentences) {
+  for (const original of doc.sentences) {
+    const restoring = editing && original.restorable &&
+      edits.get(doc.number + ":" + original.number + ":scope")?.op === "unskip";
+    const sentence = restoring ? {...original, ...original.restorable} : original;
     if (sentence.status === "excluded") {
       if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
       continue;
@@ -608,9 +611,9 @@ function renderDocument(doc) {
     const label = element("a", String(sentence.number), "id");
     label.href = "#sentence-" + sentence.number;
     const text = element("p", undefined, "text");
-    const actions = editing ? scopeActions(doc, sentence) : null;
+    const actions = editing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
-    if (editing && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
+    if (editing && !restoring && (detail || doc.state === "completed" || sentence.status === "boundary_review")) {
       const key = doc.number + ":" + sentence.number + ":line";
       actions.prepend(button("⚒", () => {
         const tentative = sentence.tentative_boundary?.units.map(([, , surface]) => ({surface}));
@@ -622,16 +625,20 @@ function renderDocument(doc) {
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
     const footnotes = [];
-    if (sentence.units) for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing, footnotes));
+    if (sentence.units) for (const unit of sentence.units) text.append(renderUnit(doc, sentence, unit, editing && !restoring, footnotes));
     else if (sentence.status === "boundary_review" && sentence.tentative_boundary) {
-      text.append(renderTentativeBoundary(sentence.tentative_boundary, editing));
+      text.append(renderTentativeBoundary(sentence.tentative_boundary, editing && !restoring));
     }
     else text.append(groupText(sentence.text));
     line.append(label, text);
     if (actions) line.append(actions);
     row.append(line);
-    if (notes[sentence.status]) row.append(element("p", notes[sentence.status] +
-      (sentence.status === "boundary_review" && sentence.tentative_boundary ? "（暫定の区切り）" : ""), "sentence-note"));
+    if (notes[sentence.status]) {
+      const tentative = sentence.status === "boundary_review" && sentence.tentative_boundary;
+      const qualifier = tentative?.source_recheck === "ok" ? "（原文の再確認では問題なし・暫定の区切り）" :
+        tentative ? "（暫定の区切り）" : "";
+      row.append(element("p", notes[sentence.status] + qualifier, "sentence-note"));
+    }
     row.append(...footnotes.map(renderReadingSource));
     if (sentence.dictionary?.length) {
       const entries = element("ul", undefined, "dictionary-notes");
@@ -640,7 +647,7 @@ function renderDocument(doc) {
         const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
         const item = element("li", undefined, proposed ? "dictionary-proposed" : "dictionary-registered");
         const text = (proposed ? "登録候補" : "辞書登録済み") + " · " + term + "（" + entry.reading + "）";
-        item.append(dictionaryBadge(entry, text, editing));
+        item.append(dictionaryBadge(entry, text, editing && !restoring));
         entries.append(item);
       }
       row.append(entries);
