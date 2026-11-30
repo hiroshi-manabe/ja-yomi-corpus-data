@@ -104,7 +104,7 @@ export function freezeDictionaryVotes(votes, docs) {
 }
 
 export const isAnnotationEdit = op =>
-  ["replace_range", "replace_units", "reading", "clear", "split_reading", "resolve_boundary", "revert"].includes(op.op);
+  ["replace_range", "replace_units", "reading", "clear", "split_reading", "keep_kana_boundary", "resolve_boundary", "revert"].includes(op.op);
 
 export function prepareSubmission(session, selected, edits, candidateKeys = new Set(), votes = new Map()) {
   const commenting = new Set(edits.filter(op => op.op === "review_comment").map(op => op.doc + ":" + op.sentence));

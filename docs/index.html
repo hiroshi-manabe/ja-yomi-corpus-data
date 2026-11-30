@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=expanded-completed-picker">
-  <script type="module" src="review.js?v=expanded-completed-picker"></script>
+  <link rel="stylesheet" href="style.css?v=search-result-lines">
+  <script type="module" src="review.js?v=search-result-lines"></script>
 </head>
 <body>
   <header class="masthead">
@@ -34,9 +34,12 @@
             <label>かな以外の倍率 <input type="range" id="scale" min="0.75" max="1.5" value="1" step="0.05"></label>
             <label><input type="checkbox" id="spaces"> 区切りに空きを入れる</label>
             <label><input type="checkbox" id="highlight" checked> 変更箇所を強調</label>
-            <label><input type="checkbox" id="changed"> 変更箇所がない文を隠す</label>
-            <label><input type="checkbox" id="hide-skipped"> スキップ文を隠す</label>
-            <label><input type="checkbox" id="hide-excluded"> 除外された文・文書を隠す</label>
+            <fieldset id="visibility-filters" aria-label="文の表示フィルター" aria-describedby="search-display-note">
+              <label><input type="checkbox" id="changed"> 変更箇所がない文を隠す</label>
+              <label><input type="checkbox" id="hide-skipped"> スキップ文を隠す</label>
+              <label><input type="checkbox" id="hide-excluded"> 除外された文・文書を隠す</label>
+            </fieldset>
+            <small id="search-display-note" hidden>検索中は文書ごとの表示切替が優先されます</small>
           </div>
         </details>
       </div>
