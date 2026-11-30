@@ -45,10 +45,28 @@ function button(text, action, title = text) {
   return node;
 }
 
-function groupText(text) {
+const japaneseSpace = /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ーｰ々〻ゝゞヽヾ])[\t\p{Zs}]+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ーｰ々〻ゝゞヽヾ])/gu;
+
+function japaneseSpaceOffsets(text) {
+  return new Set([...text.matchAll(japaneseSpace)].flatMap(match => {
+    const start = [...text.slice(0, match.index)].length;
+    return [...match[0]].map((_, offset) => start + offset);
+  }));
+}
+
+function groupText(text, originalOffset, highlightedSpaces) {
   const fragment = document.createDocumentFragment();
-  for (const part of text.match(/[\p{Script=Hiragana}\p{Script=Katakana}ー]+|[^\p{Script=Hiragana}\p{Script=Katakana}ー]+/gu) || []) {
-    fragment.append(element("span", part, /^[\p{Script=Hiragana}\p{Script=Katakana}ー]/u.test(part) ? "kana" : "nonkana"));
+  for (const part of text.match(/[\t\p{Zs}]|[\p{Script=Hiragana}\p{Script=Katakana}ー]+|[^\t\p{Zs}\p{Script=Hiragana}\p{Script=Katakana}ー]+/gu) || []) {
+    if (/^[\t\p{Zs}]$/u.test(part)) {
+      const marker = element("span", undefined, "source-space");
+      marker.title = "原文の空白";
+      marker.classList.toggle("japanese-space", highlightedSpaces.has(originalOffset));
+      marker.append(element("span", part));
+      fragment.append(marker);
+    } else {
+      fragment.append(element("span", part, /^[\p{Script=Hiragana}\p{Script=Katakana}ー]/u.test(part) ? "kana" : "nonkana"));
+    }
+    originalOffset += [...part].length;
   }
   return fragment;
 }
@@ -626,10 +644,10 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     let cursor = start;
     for (const {cut, node} of markers) {
       if (cut < start || cut >= end) continue;
-      container.append(groupText(chars.slice(cursor, cut).join("")), node);
+      container.append(groupText(chars.slice(cursor, cut).join(""), unit.start + cursor, sentence.highlightedSpaces), node);
       cursor = cut;
     }
-    container.append(groupText(chars.slice(cursor, end).join("")));
+    container.append(groupText(chars.slice(cursor, end).join(""), unit.start + cursor, sentence.highlightedSpaces));
   }
   const alwaysHighlight = alwaysHighlightReading(unit);
   if (unit.changes.length || alwaysHighlight) {
@@ -803,7 +821,7 @@ function joinedChoices(left, right) {
   return [...all.values()];
 }
 
-function renderTentativeBoundary({units, spans, joins = []}, editing, completed) {
+function renderTentativeBoundary({units, spans, joins = []}, editing, completed, highlightedSpaces) {
   const fragment = document.createDocumentFragment();
   for (const [i, [start, end, surface]] of units.entries()) {
     if (i && !completed) {
@@ -817,7 +835,7 @@ function renderTentativeBoundary({units, spans, joins = []}, editing, completed)
     }
     const unit = element("span", undefined, completed ? "unit" : "tentative-unit");
     if (!completed && spans.some(([a, b]) => start < b && a < end)) unit.classList.add("tentative-target");
-    unit.append(groupText(surface));
+    unit.append(groupText(surface, start, highlightedSpaces));
     fragment.append(unit);
   }
   return fragment;
@@ -1269,8 +1287,9 @@ function renderDocument(doc) {
     const saved = skipped ? original.restorable : null;
     const sentenceAction = editing ? edits.get(doc.number + ":" + original.number + ":scope")?.op : undefined;
     const restoring = skipped && sentenceAction === "unskip";
-    const sentence = restoring ? restoredSentence(original) :
+    const displayed = restoring ? restoredSentence(original) :
       saved ? {...original, ...saved, status: original.status} : original;
+    const sentence = {...displayed, highlightedSpaces: japaneseSpaceOffsets(displayed.text ?? "")};
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
@@ -1288,6 +1307,7 @@ function renderDocument(doc) {
     }
     if (detail && !sentence.detail?.length) continue;
     const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || splitSuggestions || dictionaryJoins ||
+      sentence.highlightedSpaces.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
@@ -1321,9 +1341,9 @@ function renderDocument(doc) {
     } else if (sentence.units) {
       for (const unit of sentence.units) text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
     } else if (tentative) {
-      text.append(renderTentativeBoundary(tentative, annotationEditing, completed));
+      text.append(renderTentativeBoundary(tentative, annotationEditing, completed, sentence.highlightedSpaces));
     } else {
-      text.append(groupText(sentence.text));
+      text.append(groupText(sentence.text, 0, sentence.highlightedSpaces));
     }
     line.append(label, text);
     if (actions) line.append(actions);

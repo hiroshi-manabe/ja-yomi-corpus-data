@@ -124,6 +124,10 @@ textarea { display: block; width: 100%; padding: 10px; border: 1px solid var(--l
   font-feature-settings: "palt" 0; min-width: 0;
 }
 .nonkana { font-size: calc(1em * var(--nonkana)); }
+.source-space { color: var(--muted); }
+.source-space > span { font-size: 0; }
+.source-space::after { content: "␣"; content: "␣" / ""; }
+.source-space.japanese-space { color: #892d32; background: #ffe0e0; border-radius: .14em; }
 ruby { ruby-position: over; }
 rt { font-size: .49em; user-select: none; }
 .ruby-control { cursor: pointer; touch-action: manipulation; }
