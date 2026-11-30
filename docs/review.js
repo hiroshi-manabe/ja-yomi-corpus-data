@@ -532,9 +532,13 @@ function dictionaryBadge(entry, text, editing) {
 function votedDictionaryBadge(entry, editing) {
   const key = candidateKey(entry);
   const vote = selectedDictionaryVotes.get(key);
-  const defaultEnabled = activeSession?.dictionaryDecisions?.[key]?.enabled ?? vote?.enabled ?? false;
+  const decision = activeSession?.dictionaryDecisions?.[key] ?? vote;
+  const defaultEnabled = decision?.enabled ?? false;
   const enabled = activeSession?.dictionaryOverrides?.[key] ?? defaultEnabled;
-  const text = "辞書候補 · " + entry.surface + "（" + entry.reading + "）";
+  const proposal = decision ? decision.proposal : entry.decision.proposal;
+  const surface = proposal?.lemma ?? entry.surface;
+  const reading = proposal?.reading ?? entry.reading;
+  const text = "辞書候補 · " + surface + "（" + hiragana(reading) + "）";
   const toggle = editing && mode === "in-progress" && vote;
   const badge = toggle ? button(text, () => {
     if (!canEdit()) return;
@@ -556,8 +560,11 @@ function votedDictionaryBadge(entry, editing) {
 
   const info = element("details", undefined, "dictionary-info");
   const summary = element("summary", "ⓘ");
-  summary.setAttribute("aria-label", entry.surface + "の文書別判断");
+  summary.setAttribute("aria-label", surface + "の文書別判断");
   info.append(summary);
+  if (surface !== entry.surface || reading !== entry.reading) {
+    info.append(element("p", "文中の表記 · " + entry.surface + "（" + hiragana(entry.reading) + "）"));
+  }
   const reasons = element("ul");
   for (const [number, decisions] of vote?.documents ?? []) {
     const line = element("li");
