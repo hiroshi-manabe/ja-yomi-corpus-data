@@ -49,6 +49,193 @@ export function staleDocuments(session, index) {
   return session.docs.filter(doc => revisions.get(doc.number) !== doc.revision).map(doc => doc.number);
 }
 
+const skipped = row => row.status.startsWith("skip_");
+const sentenceIn = (doc, number) => doc?.sentences.find(row => row.number === number && row.status !== "excluded");
+const spanUnit = (units, [start, end]) => units.find(unit => unit.start === start && unit.end === end);
+const sameSpan = (first, second) => first?.[0] === second?.[0] && first?.[1] === second?.[1];
+
+function availableRow(row) {
+  return row?.restorable ? {...row, ...row.restorable} : row;
+}
+
+function unitsIn(row, span) {
+  const units = row?.units ?? [];
+  return span ? units.filter(unit => span[0] <= unit.start && unit.end <= span[1]) : units;
+}
+
+export function editReplayBase(doc, edit) {
+  if (doc && edit.op === "exclude" && edit.sentence === undefined) {
+    return JSON.stringify(doc.sentences.map(row => [row.number, row.text]));
+  }
+  const row = availableRow(sentenceIn(doc, edit.sentence));
+  if (!row) return undefined;
+  const units = row.units ?? [];
+  if (edit.layout) {
+    const [start, end] = edit.include ?? edit.span;
+    const joins = row.tentative_boundary?.joins?.filter(join =>
+      start <= join.cut && join.cut <= end && join.rule === edit.layout.rule);
+    const related = units.filter(unit => (unit.start < end && start < unit.end) ||
+      joins?.some(join => unit.start === join.cut || unit.end === join.cut));
+    const signatures = related.map(unit => [unit.start, unit.end, unit.surface, unit.reading,
+      unit.choices?.map(choice => choice.reading), unit.split_suggestions]);
+    return JSON.stringify([signatures, joins, row.dictionary_joins?.filter(join => start <= join.cut && join.cut <= end)]);
+  }
+  if (["replace_units", "revert", "review_comment"].includes(edit.op)) {
+    return JSON.stringify([row.text, units.map(unit => [unit.start, unit.end, unit.reading]), row.direct_edits,
+      row.detail?.map(note => [note.span, note.units])]);
+  }
+  if (edit.op === "replace_range") {
+    return JSON.stringify(unitsIn(row, edit.span).map(unit => [unit.start, unit.end, unit.surface, unit.reading]));
+  }
+  if (["split_reading", "keep_kana_boundary"].includes(edit.op)) {
+    const unit = spanUnit(units, edit.span);
+    return JSON.stringify([unit?.surface, unit?.reading, unit?.split_suggestions?.[edit.choice]]);
+  }
+  if (edit.op === "join_dictionary_boundaries") {
+    return JSON.stringify(row.dictionary_joins?.filter(choice => edit.cuts.includes(choice.cut)) ?? []);
+  }
+  const span = edit.include ?? edit.span;
+  return span ? [...row.text].slice(...span).join("") : row.text;
+}
+
+export function editorReplayEdit(key, doc) {
+  const [, id, start, kind] = key.split(":");
+  const sentence = Number(id);
+  if (kind !== "review-range") return {op: "replace_units", sentence};
+  const span = sentenceIn(doc, sentence)?.detail?.find(note => note.span[0] === Number(start))?.span;
+  return span && {op: "replace_range", sentence, span};
+}
+
+function replayableEdit(edit, doc, previous) {
+  const row = edit.sentence === undefined ? null : sentenceIn(doc, edit.sentence);
+  if (edit.sentence !== undefined && !row) return false;
+  const base = edit.replayBase ?? editReplayBase(previous, edit);
+  const currentBase = editReplayBase(doc, edit);
+  if (base !== undefined && base !== currentBase) return false;
+  if (edit.op === "skip" || edit.op === "unskip") {
+    return (row ? skipped(row) : Boolean(doc.skipped)) === (edit.op === "unskip");
+  }
+  if (edit.op === "exclude") return base !== undefined;
+  const available = availableRow(row), units = available?.units ?? [];
+  if (edit.layout) return base !== undefined;
+  if (edit.op === "reading" || edit.op === "clear") {
+    const unit = spanUnit(units, edit.span);
+    if (!unit?.target || unit.reading !== edit.prior) return false;
+    if (edit.op === "reading") return unit.choices.some(choice => choice.reading === edit.reading);
+    const [start, end] = edit.include ?? edit.span;
+    const range = unitsIn(available, [start, end]);
+    return range[0]?.start === start && range.at(-1)?.end === end;
+  }
+  if (base === undefined) return false;
+  switch (edit.op) {
+    case "replace_units": return edit.units.map(unit => unit.surface).join("") === row.text;
+    case "revert": return Boolean(row.direct_edits);
+    case "review_comment": return doc.state === "detail" && Boolean(row.detail?.length);
+    case "replace_range": return doc.state === "detail" && row.detail?.some(note => sameSpan(note.span, edit.span));
+    case "join_dictionary_boundaries":
+      return doc.state === "bulk" && edit.cuts.every(cut => row.dictionary_joins?.some(join => join.cut === cut));
+    case "split_reading":
+    case "keep_kana_boundary": {
+      const option = spanUnit(units, edit.span)?.split_suggestions?.[edit.choice];
+      return Boolean(option && (edit.op === "split_reading" || option.required));
+    }
+    default: return false;
+  }
+}
+
+export function replaySession(session, index, docs, previousDocs = new Map()) {
+  const stale = new Set(staleDocuments(session, index));
+  if (!stale.size) return session;
+  const expected = session.mode === "completed" ? "completed" : session.queue;
+  const compatible = new Map(docs.filter(doc => doc.state === expected).map(doc => [doc.number, doc]));
+  const previous = number => previousDocs.get(number);
+  const originalEdits = new Map(session.edits ?? []);
+  const kept = new Map([...originalEdits].filter(([, edit]) => compatible.has(edit.doc) &&
+    (!stale.has(edit.doc) || replayableEdit(edit, compatible.get(edit.doc), previous(edit.doc)))));
+  for (const [key, edit] of kept) {
+    if (!stale.has(edit.doc) || !isAnnotationEdit(edit)) continue;
+    const row = sentenceIn(compatible.get(edit.doc), edit.sentence);
+    if (skipped(row) && kept.get(edit.doc + ":" + edit.sentence + ":scope")?.op !== "unskip") kept.delete(key);
+  }
+  // A selected layout and the reading edits made against it replay as a group.
+  const groups = [];
+  for (const [key, edit] of originalEdits) {
+    if (!stale.has(edit.doc) || !edit.layout) continue;
+    const scope = edit.doc + ":" + edit.sentence + ":";
+    const {dictionary, split, choice} = edit.layout;
+    const selected = cut => originalEdits.has(scope + cut + ":dictionary-join");
+    if (dictionary?.every(selected) && !edit.span.some(selected)) {
+      groups.push([key, ...dictionary.map(cut => scope + cut + ":dictionary-join")]);
+    } else if (split !== undefined && originalEdits.get(scope + split + ":split")?.choice === choice) {
+      groups.push([key, scope + split + ":split"]);
+    }
+  }
+  for (const [key, edit] of kept) {
+    if (!stale.has(edit.doc) || edit.op !== "clear" || !edit.include || edit.layout) continue;
+    const row = availableRow(sentenceIn(compatible.get(edit.doc), edit.sentence));
+    const dependencies = [key];
+    for (const unit of unitsIn(row, edit.include)) {
+      if (sameSpan([unit.start, unit.end], edit.span)) continue;
+      if (unit.target) {
+        const dependent = [...kept].find(([, op]) => op.op === "clear" && !op.layout && op.doc === edit.doc &&
+          op.sentence === edit.sentence && sameSpan(op.span, [unit.start, unit.end]));
+        if (dependent) dependencies.push(dependent[0]);
+        else kept.delete(key);
+      } else if (!unit.reading || !/^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface)) {
+        kept.delete(key);
+      }
+    }
+    groups.push(dependencies);
+  }
+  let removed;
+  do {
+    removed = false;
+    for (const group of groups) if (group.some(key => !kept.has(key))) {
+      for (const key of group) if (kept.delete(key)) removed = true;
+    }
+  } while (removed);
+  const edits = [...kept].map(([key, edit]) => [key, edit.replayBase === undefined
+    ? {...edit, replayBase: editReplayBase(compatible.get(edit.doc), edit)} : edit]);
+  const editors = (session.editors ?? []).filter(([key, draft]) => {
+    const number = Number(key.split(":")[0]);
+    const doc = compatible.get(number);
+    if (!doc || !stale.has(number)) return Boolean(doc);
+    const edit = editorReplayEdit(key, doc);
+    const old = previous(number);
+    const oldEdit = old && editorReplayEdit(key, old);
+    const base = draft.replayBase ?? (oldEdit && editReplayBase(old, oldEdit));
+    return edit && base !== undefined && base === editReplayBase(doc, edit);
+  });
+  const nextDocs = session.docs.filter(({number}) => compatible.has(number))
+    .map(({number}) => ({number, revision: compatible.get(number).revision}));
+  const votes = dictionaryVotes([...compatible.values()]);
+  const fresh = freezeDictionaryVotes(votes, nextDocs);
+  const dictionaryDecisions = Object.fromEntries(Object.entries(fresh).map(([key, vote]) => {
+    const prior = session.dictionaryDecisions?.[key];
+    return [key, prior && (sameProposal(prior.proposal, vote.proposal) || !prior.proposal && !vote.proposal)
+      ? {...vote, enabled: prior.enabled} : {...vote, enabled: false}];
+  }));
+  const dictionaryOverrides = Object.fromEntries(Object.entries(session.dictionaryOverrides ?? {}).filter(([key]) => {
+    const prior = session.dictionaryDecisions?.[key]?.proposal;
+    const current = dictionaryDecisions[key]?.proposal;
+    return votes.has(key) && (sameProposal(prior, current) || !prior && !current);
+  }));
+  const proposed = new Set([...compatible.values()].flatMap(doc => doc.sentences.flatMap(row =>
+    (row.dictionary ?? []).filter(entry => entry.kind === "proposed")
+      .map(entry => JSON.stringify([entry.lemma, entry.reading])))));
+  const dictionaryDisabled = (session.dictionaryDisabled ?? []).filter(key => proposed.has(key));
+  const offeredJoins = new Set([...compatible.values()].flatMap(doc => doc.sentences.flatMap(row =>
+    (availableRow(row).tentative_boundary?.joins ?? []).map(join => join.rule))));
+  const boundaryJoins = (session.boundaryJoins ?? []).filter(rule => offeredJoins.has(rule));
+  const failed = (session.edits?.length ?? 0) - edits.length + (session.editors?.length ?? 0) - editors.length +
+    (session.dictionaryDisabled?.length ?? 0) - dictionaryDisabled.length +
+    Object.keys(session.dictionaryOverrides ?? {}).length - Object.keys(dictionaryOverrides).length +
+    (session.boundaryJoins?.length ?? 0) - boundaryJoins.length;
+  return {...session, docs: nextDocs, edits, editors, boundaryJoins, dictionaryDecisions, dictionaryDisabled, dictionaryOverrides,
+    replayWarning: {documents: [...new Set([...(session.replayWarning?.documents ?? []), ...stale])],
+      failed: (session.replayWarning?.failed ?? 0) + failed}};
+}
+
 export function candidateKey(entry) {
   return JSON.stringify([entry.surface, entry.reading]);
 }
@@ -104,7 +291,8 @@ export function freezeDictionaryVotes(votes, docs) {
 }
 
 export const isAnnotationEdit = op =>
-  ["replace_range", "replace_units", "reading", "clear", "split_reading", "keep_kana_boundary", "resolve_boundary", "revert"].includes(op.op);
+  ["replace_range", "replace_units", "reading", "clear", "split_reading", "keep_kana_boundary", "resolve_boundary",
+    "join_dictionary_boundaries", "revert"].includes(op.op);
 
 export function prepareSubmission(session, selected, edits, candidateKeys = new Set(), votes = new Map()) {
   const commenting = new Set(edits.filter(op => op.op === "review_comment").map(op => op.doc + ":" + op.sentence));

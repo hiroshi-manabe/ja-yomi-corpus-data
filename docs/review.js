@@ -1,5 +1,7 @@
 import {allocateRangeReadings, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=live-search";
-import {candidateKey, dictionaryVotes, freezeDictionaryVotes, isAnnotationEdit, openSessionStore, prepareSubmission, reconcileSubmissions, staleDocuments, submissionReservation} from "./review-sessions.js?v=kana-boundary-required";
+import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes, isAnnotationEdit,
+  openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
+  submissionReservation} from "./review-sessions.js?v=stale-edit-replay";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -18,6 +20,7 @@ let mode = "in-progress", queue = "bulk", page = 0, renderVersion = 0;
 let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
 let searchPage = 0, searchVersion = 0, searchTimer, composingQuery = false;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
+let renderedDocuments = new Map();
 const showAllDocuments = new Set();
 const showFullSearchDocuments = new Set();
 let sessionStore, sessions = [], activeSession, preparedId, pendingNavigation, positionTimer, reviewLoaded = false;
@@ -133,6 +136,12 @@ function readingPosition() {
 }
 
 function rememberWork(position = activeSession?.position) {
+  for (const [key, draft] of editors) {
+    if (draft.replayBase !== undefined) continue;
+    const doc = renderedDocuments.get(Number(key.split(":")[0]));
+    const edit = editorReplayEdit(key, doc);
+    if (edit) draft.replayBase = editReplayBase(doc, edit);
+  }
   return activeSession && replaceSession({...activeSession, position, edits: [...edits], editors: [...editors]});
 }
 
@@ -183,8 +192,13 @@ function renderWorkControls() {
   startSearch.title = searchBlocked ? "このページに別の作業で確保中の文書があります。" : "このページの文書で作業開始";
   $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden = !activeSession;
   for (const id of ["query", "submit-search", "reset-search"]) $(id).disabled = Boolean(activeSession);
-  $("submit").disabled = issuePreparing || !reviewLoaded || !canEdit() || (mode === "completed" && !edits.size);
-  if (stale.length) notice("文書 " + stale.map(displayNumber).join("、") + " が更新されました。この作業の編集と提出は停止しています。");
+  $("submit").disabled = issuePreparing || !reviewLoaded || !canEdit() || !activeSession.docs.length ||
+    (mode === "completed" && !edits.size);
+  const warning = (activeSession ?? currentPreparedIssue())?.replayWarning;
+  $("replay-notice").hidden = !warning;
+  $("replay-notice").textContent = warning ? "文書が更新されています。" +
+    (warning.failed ? " 適用失敗：" + warning.failed + "件" : "") : "";
+  if (stale.length && !busy) notice("文書が更新されています。再読み込みして作業を引き継いでください。");
   else if (!sessionStore?.writable) notice("このタブはプレビュー専用です。作業は先に開いたタブで続けてください。");
   else if (overlap) notice("別の作業で確保中か、イシューの取り込み待ちの文書を選択から外してください。");
 }
@@ -463,10 +477,14 @@ function renderIndex() {
   return visible;
 }
 
+function storeEdit(key, change) {
+  if (change) edits.set(key, {...change, replayBase: editReplayBase(renderedDocuments.get(change.doc), change)});
+  else edits.delete(key);
+}
+
 function record(key, change) {
   if (!canEdit()) return;
-  if (change) edits.set(key, change);
-  else edits.delete(key);
+  storeEdit(key, change);
   rememberWork();
   renderWorkControls();
 }
@@ -551,7 +569,7 @@ function readingChoice(doc, sentence, unit, indexAt) {
         if (op.doc !== doc.number || op.sentence !== sentence.number || op.op !== "clear" || !op.include ||
             unit.start >= op.include[1] || unit.end <= op.include[0]) continue;
         const {include, ...clear} = op;
-        edits.set(affected, clear);
+        storeEdit(affected, clear);
       }
     }
     if (reading !== null && reading === unit.reading) record(key, null);
@@ -844,6 +862,59 @@ function renderBoundaryReadings(doc, sentence, editing, footnotes) {
   return fragment;
 }
 
+function dictionaryJoinKey(scope, cut) {
+  return scope + ":" + cut + ":dictionary-join";
+}
+
+function renderDictionaryBoundaries(doc, sentence, editing, footnotes) {
+  const fragment = document.createDocumentFragment();
+  const scope = doc.number + ":" + sentence.number;
+  const offered = new Set(sentence.dictionary_joins.map(choice => choice.cut));
+  const units = sentence.units;
+  const selected = cut => editing && edits.has(dictionaryJoinKey(scope, cut));
+  function marker(cut) {
+    if (!editing) return element("span", "/", "tentative-separator");
+    const key = dictionaryJoinKey(scope, cut);
+    const label = "区切りを残す／結合する";
+    const node = button("/", () => {
+      record(key, selected(cut) ? null : {
+        op: "join_dictionary_boundaries", doc: doc.number, sentence: sentence.number, cuts: [cut]
+      });
+      draw(key);
+    }, label);
+    node.className = "boundary-join-toggle";
+    node.dataset.focus = key;
+    node.setAttribute("aria-label", label);
+    setBoundaryJoinToggle(node, selected(cut));
+    return node;
+  }
+  for (let i = 0; i < units.length; i++) {
+    let unit = units[i];
+    if (offered.has(unit.start)) fragment.append(marker(unit.start));
+    const markers = [];
+    const cuts = [];
+    while (i + 1 < units.length && offered.has(units[i + 1].start) && selected(units[i + 1].start)) {
+      const right = units[++i];
+      const choices = joinedChoices(unit, right);
+      const first = choices[0];
+      markers.push({cut: right.start - unit.start, node: marker(right.start)});
+      cuts.push(right.start);
+      unit = {...unit, end: right.end, surface: unit.surface + right.surface, reading: first?.reading ?? null,
+        ruby: first?.ruby ?? [], target: unit.target || right.target, choices, web_evidence: null,
+        changes: [...new Set([...unit.changes, ...right.changes, "Boundary correction"])],
+        review: [...unit.review, ...right.review]};
+    }
+    if (cuts.length) {
+      fragment.append(renderUnit(doc, sentence, {...unit, layout: {dictionary: cuts}}, editing, footnotes, markers));
+    } else if (offered.has(unit.start) || offered.has(unit.end)) {
+      fragment.append(renderUnit(doc, sentence, unit, editing, footnotes));
+    } else {
+      fragment.append(renderReadingSplit(doc, sentence, unit, editing, footnotes));
+    }
+  }
+  return fragment;
+}
+
 function scopeActions(doc, sentence = null) {
   const box = element("div", undefined, "actions");
   const scope = doc.number + ":" + (sentence?.number || 0) + ":scope";
@@ -921,7 +992,7 @@ function bulkClearedRanges(doc, sentence, units) {
     const kana = unit => unit && !unit.target && unit.reading && /^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface);
     const setBounds = (left, right) => {
       for (const {editKey, op} of members) {
-        edits.set(editKey, {...op, include: [units[left].start, units[right].end]});
+        storeEdit(editKey, {...op, include: [units[left].start, units[right].end]});
       }
       rememberWork();
       draw();
@@ -932,7 +1003,7 @@ function bulkClearedRanges(doc, sentence, units) {
       line.append(button("追加を取り消す", () => {
         for (const {editKey, op} of members) {
           const {include, ...clear} = op;
-          edits.set(editKey, clear);
+          storeEdit(editKey, clear);
         }
         rememberWork();
         draw();
@@ -1206,16 +1277,17 @@ function renderDocument(doc) {
     const annotationEditing = editing && !sentence.status.startsWith("skip_");
     const editKey = doc.number + ":" + sentence.number + ":line";
     const splitSuggestions = sentence.units?.some(unit => readingSplits(unit, doc.state).length);
-    const hasLayout = splitSuggestions || tentative?.joins?.length;
+    const dictionaryJoins = doc.state === "bulk" && sentence.dictionary_joins?.length;
+    const hasLayout = splitSuggestions || tentative?.joins?.length || dictionaryJoins;
     const pendingLayoutEdit = hasLayout && [...edits.values()].some(op =>
       op.doc === doc.number && op.sentence === sentence.number &&
-      (op.layout || ["split_reading", "keep_kana_boundary"].includes(op.op)));
+      (op.layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op)));
     if (sentence.status === "excluded") {
       if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
       continue;
     }
     if (detail && !sentence.detail?.length) continue;
-    const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || splitSuggestions ||
+    const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || splitSuggestions || dictionaryJoins ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
@@ -1242,7 +1314,9 @@ function renderDocument(doc) {
     }
     const footnotes = [];
     const readingEditing = annotationEditing && !detail && !(hasLayout && (editors.has(editKey) || edits.has(editKey)));
-    if (sentence.units && tentative && !completed) {
+    if (sentence.units && dictionaryJoins) {
+      text.append(renderDictionaryBoundaries(doc, sentence, readingEditing, footnotes));
+    } else if (sentence.units && tentative && !completed) {
       text.append(renderBoundaryReadings(doc, sentence, readingEditing, footnotes));
     } else if (sentence.units) {
       for (const unit of sentence.units) text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
@@ -1342,6 +1416,24 @@ async function draw(focus) {
     const chosen = searching && !activeSession ? visible : entries.filter(entry => selected.has(entry.number));
     const loaded = await Promise.all(chosen.map(entry => loadDoc(entry.number)));
     if (current !== renderVersion) return;
+    const session = activeSession;
+    const stale = session ? staleDocuments(session, index) : [];
+    if (stale.length) {
+      const previous = new Map();
+      await Promise.all(session.docs.filter(doc => stale.includes(doc.number)).map(async doc => {
+        const cached = documents.get(doc.number + ":" + doc.revision);
+        if (cached) previous.set(doc.number, await cached.catch(() => undefined));
+      }));
+      if (current !== renderVersion || activeSession?.id !== session.id) return;
+      const kept = replaySession(activeSession, index, loaded, previous);
+      if (!replaceSession(kept)) return;
+      notice();
+      storedEdits(kept);
+      selected.clear();
+      for (const {number} of kept.docs) selected.add(number);
+      return await draw(focus);
+    }
+    renderedDocuments = new Map(loaded.map(doc => [doc.number, doc]));
     selectedDictionaryVotes = dictionaryVotes(loaded);
     if (activeSession && mode === "in-progress" && !activeSession.dictionaryDecisions && canEdit()) {
       replaceSession({...activeSession, dictionaryDecisions: freezeDictionaryVotes(selectedDictionaryVotes, activeSession.docs)});
@@ -1580,15 +1672,20 @@ async function reopenPreparedIssue(id, {retry = false} = {}) {
 
 async function prepareIssue() {
   if (issuePreparing || !reviewLoaded || !canEdit()) return;
-  const session = activeSession;
-  const chosen = new Set(session.docs.map(doc => doc.number));
+  let session = activeSession;
   issuePreparing = true;
   notice();
   renderWorkControls();
   try {
     index = await fetchIndex();
     if (activeSession?.id !== session.id) return;
-    if (!canEdit()) { await draw(); return; }
+    if (!canEdit()) {
+      await draw();
+      if (!canEdit() || activeSession?.id !== session.id || !activeSession.docs.length ||
+          (mode === "completed" && !edits.size)) return;
+      session = activeSession;
+    }
+    const chosen = new Set(session.docs.map(doc => doc.number));
     const submitted = session.mode === "in-progress" ? await Promise.all([...chosen].map(loadDoc)) : [];
     if (!canEdit() || activeSession?.id !== session.id) return;
     for (const doc of submitted) {
@@ -1616,17 +1713,22 @@ async function prepareIssue() {
     }
     const candidateKeys = new Set(submitted.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed").map(dictionaryKey))));
-    const operations = [], layoutReadings = [];
-    for (const {layout, ...op} of edits.values()) {
+    const operations = [], layoutReadings = [], dictionaryJoins = new Map();
+    for (const {layout, replayBase, ...op} of edits.values()) {
       const scope = op.doc + ":" + op.sentence;
-      if ((layout || ["split_reading", "keep_kana_boundary"].includes(op.op)) &&
+      if ((layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op)) &&
           (edits.get(op.doc + ":0:scope")?.op === "skip" || edits.get(scope + ":scope")?.op === "skip")) continue;
-      if (layout) {
+      if (op.op === "join_dictionary_boundaries") {
+        if (!dictionaryJoins.has(scope)) dictionaryJoins.set(scope, {...op, cuts: []});
+        dictionaryJoins.get(scope).cuts.push(...op.cuts);
+      } else if (layout) {
         const choice = edits.get(scope + ":" + layout.split + ":split")?.choice ?? null;
+        const selectedJoin = cut => edits.has(dictionaryJoinKey(scope, cut));
         const active = layout.rule ? Boolean(activeSession.boundaryJoins?.includes(layout.rule)) === layout.join :
-          choice === layout.choice;
+          layout.dictionary ? layout.dictionary.every(selectedJoin) && !op.span.some(selectedJoin) : choice === layout.choice;
         if (active) layoutReadings.push(op);
-      } else if (!(["reading", "clear"].includes(op.op) && edits.has(scope + ":" + op.span[0] + ":split"))) {
+      } else if (!(["reading", "clear"].includes(op.op) && (edits.has(scope + ":" + op.span[0] + ":split") ||
+          op.span.some(cut => edits.has(dictionaryJoinKey(scope, cut)))))) {
         operations.push(op);
       }
     }
@@ -1645,7 +1747,7 @@ async function prepareIssue() {
         });
       }
     }
-    operations.push(...layoutReadings);
+    operations.push(...dictionaryJoins.values(), ...layoutReadings);
     const votes = dictionaryVotes(submitted, (doc, row) => {
       const documentAction = edits.get(doc.number + ":0:scope")?.op;
       const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
@@ -1681,6 +1783,7 @@ async function copyIssueText() {
 
 function showPreparedIssue(session, open = false) {
   preparedId = session.id;
+  renderWorkControls();
   const {payload, privateNotes} = session;
   if (notesURL) URL.revokeObjectURL(notesURL);
   $("private-notes").hidden = !Object.keys(privateNotes).length;
