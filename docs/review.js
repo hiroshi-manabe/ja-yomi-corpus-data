@@ -16,7 +16,7 @@ const previewKey = escapedKey + "-preview:" + new URL("./", import.meta.url).pat
 const perPage = 200;
 let mode = "in-progress", queue = "bulk", page = 0, renderVersion = 0;
 let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
-let searchVersion = 0, searchTimer, composingQuery = false;
+let searchPage = 0, searchVersion = 0, searchTimer, composingQuery = false;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
 const showAllDocuments = new Set();
 const showFullSearchDocuments = new Set();
@@ -52,9 +52,13 @@ function groupText(text) {
 
 function activeEntries({includeHiddenExcluded = false} = {}) {
   const state = mode === "completed" ? "completed" : queue;
-  const active = index.documents.filter(doc => doc.state === state ||
+  return index.documents.filter(doc => doc.state === state ||
     (state === "bulk" && doc.state === "excluded" && (includeHiddenExcluded || !$("hide-excluded").checked)));
-  return showSearch ? active.filter(doc => showSearch.has(doc.number)) : active;
+}
+
+function pickerEntries() {
+  const entries = activeEntries();
+  return showSearch ? entries.filter(doc => showSearch.has(doc.number)) : entries;
 }
 
 function displayNumber(number) {
@@ -155,13 +159,14 @@ function selectionDescription(docs) {
 function renderWorkControls() {
   const stale = activeSession ? staleDocuments(activeSession, index) : [];
   const eligible = activeEntries().filter(doc => selected.has(doc.number) && doc.state !== "excluded");
-  const overlap = !activeSession && eligible.some(doc => reserved(doc.number));
+  const overlap = !showSearch && !activeSession && eligible.some(doc => reserved(doc.number));
   $("review-phase").textContent = activeSession
     ? "作業中 · 文書 " + selectionDescription(activeSession.docs)
+    : showSearch ? "検索プレビュー"
     : "プレビュー" + (eligible.length ? " · 作業対象 " + eligible.length + " 件" : "");
   reader.classList.toggle("working", Boolean(activeSession));
-  $("start-work").hidden = Boolean(activeSession);
-  $("start-work").disabled = !sessionStore?.writable || !eligible.length || overlap
+  $("start-work").hidden = Boolean(activeSession || showSearch);
+  $("start-work").disabled = Boolean(showSearch) || !sessionStore?.writable || !eligible.length || overlap
     || reader.getAttribute("aria-busy") === "true";
   $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden = !activeSession;
   for (const id of ["query", "submit-search", "reset-search"]) $(id).disabled = Boolean(activeSession);
@@ -392,14 +397,22 @@ function settings() {
 }
 
 function renderIndex() {
-  const entries = activeEntries(), paged = mode === "completed";
+  const entries = pickerEntries(), paged = mode === "completed";
   const pages = Math.max(1, Math.ceil(entries.length / perPage));
-  page = Math.min(page, pages - 1);
-  const visible = paged ? entries.slice(page * perPage, (page + 1) * perPage) : entries;
+  const currentPage = Math.min(showSearch ? searchPage : page, pages - 1);
+  if (showSearch) searchPage = currentPage;
+  else page = currentPage;
+  const visible = paged ? entries.slice(currentPage * perPage, (currentPage + 1) * perPage) : entries;
   const numbers = $("numbers");
   numbers.classList.toggle("completed-numbers", paged);
   numbers.replaceChildren(...visible.map(doc => {
     const labelNumber = doc.display_number ?? doc.number;
+    if (showSearch) {
+      const node = button(String(labelNumber), () => $("document-" + doc.number)?.scrollIntoView(),
+        "文書 " + labelNumber + " の検索結果へ移動");
+      node.setAttribute("aria-controls", "document-" + doc.number);
+      return node;
+    }
     const node = button(String(labelNumber), () => {
       const remove = selected.has(doc.number);
       navigateSelection(() => {
@@ -423,12 +436,15 @@ function renderIndex() {
     return node;
   }));
   $("pagination").hidden = !paged || pages < 2;
-  $("page-number").textContent = (page + 1) + " / " + pages;
-  $("prev-page").disabled = page === 0;
-  $("next-page").disabled = page >= pages - 1;
-  $("selection-count").textContent = entries.filter(doc => selected.has(doc.number)).length + " 件選択";
+  $("page-number").textContent = (currentPage + 1) + " / " + pages;
+  $("prev-page").disabled = currentPage === 0;
+  $("next-page").disabled = currentPage >= pages - 1;
+  $("selection-actions").hidden = Boolean(showSearch);
+  $("selection-count").textContent = showSearch ? entries.length + " 件の文書が一致" :
+    entries.filter(doc => selected.has(doc.number)).length + " 件選択";
   $("bulk-count").textContent = index.documents.filter(doc => doc.state === "bulk").length;
   $("detail-count").textContent = index.documents.filter(doc => doc.state === "detail").length;
+  return visible;
 }
 
 function record(key, change) {
@@ -1291,14 +1307,14 @@ async function draw(focus) {
   reader.classList.toggle("search-active", searching);
   $("visibility-filters").disabled = searching;
   $("search-display-note").hidden = !searching;
-  renderIndex();
+  const visible = renderIndex();
   rememberPreview();
   renderWorkControls();
   renderSavedSessions();
   if (historyOpen) renderDictionaryHistory();
   try {
     const entries = activeSession ? index.documents : activeEntries();
-    const chosen = entries.filter(entry => selected.has(entry.number));
+    const chosen = searching ? visible : entries.filter(entry => selected.has(entry.number));
     const loaded = await Promise.all(chosen.map(entry => loadDoc(entry.number)));
     if (current !== renderVersion) return;
     selectedDictionaryVotes = dictionaryVotes(loaded);
@@ -1308,6 +1324,7 @@ async function draw(focus) {
     reader.replaceChildren(...loaded.map(renderDocument));
     reviewLoaded = true;
     $("status").textContent = chosen.length ? chosen.length + " 文書を表示中" :
+      searching ? "一致する文書はありません。" :
       activeEntries().length ? "文書番号を選択してください。" : "表示できる文書はありません。";
     if (edits.size) $("status").textContent += " · 未提出 " + edits.size + " 件";
     if (focus) reader.querySelector('[data-focus="' + CSS.escape(focus) + '"]')?.focus({preventScroll: true});
@@ -1335,14 +1352,15 @@ function resetSearch() {
   composingQuery = false;
   showSearch = null;
   searchQuery = "";
+  searchPage = 0;
   showFullSearchDocuments.clear();
   $("query").value = "";
-  page = 0;
 }
 
 function updateMode(next, name = queue) {
   mode = next;
   queue = name;
+  page = 0;
   resetSearch();
   $("queues").hidden = mode === "completed";
   $("search").hidden = mode !== "completed";
@@ -1698,8 +1716,7 @@ async function searchCompleted(query, {restore = false, version = cancelSearch()
     showSearch = hits;
     searchQuery = query;
     showFullSearchDocuments.clear();
-    for (const number of selected) if (!hits.has(number)) selected.delete(number);
-    if (!restore) page = 0;
+    searchPage = 0;
     feedback.textContent = "";
     draw();
   } catch (error) {
@@ -1788,10 +1805,16 @@ function configure() {
   $("jump").addEventListener("submit", async event => {
     event.preventDefault();
     const requested = Number($("document-number").value);
-    const entries = activeEntries();
+    const entries = pickerEntries();
     const position = entries.findIndex(doc => (doc.display_number ?? doc.number) === requested);
     if (position < 0) { $("status").textContent = "この一覧に文書 " + requested + " はありません。"; return; }
     const {number} = entries[position];
+    if (showSearch) {
+      searchPage = Math.floor(position / perPage);
+      await draw();
+      $("document-" + number)?.scrollIntoView();
+      return;
+    }
     if (reserved(number)?.phase === "submitted") {
       notice("この文書はイシューの取り込み待ちです。");
       return;
@@ -1807,8 +1830,18 @@ function configure() {
       $("document-" + number)?.scrollIntoView();
     });
   });
-  $("prev-page").addEventListener("click", () => { page--; renderIndex(); rememberPreview(); });
-  $("next-page").addEventListener("click", () => { page++; renderIndex(); rememberPreview(); });
+  function turnPage(delta) {
+    if (showSearch) {
+      searchPage += delta;
+      draw();
+    } else {
+      page += delta;
+      renderIndex();
+      rememberPreview();
+    }
+  }
+  $("prev-page").addEventListener("click", () => turnPage(-1));
+  $("next-page").addEventListener("click", () => turnPage(1));
   $("start-work").addEventListener("click", startWork);
   $("pause-work").addEventListener("click", () => { if (leaveWork("paused")) draw(); });
   $("discard-work").addEventListener("click", () => {
