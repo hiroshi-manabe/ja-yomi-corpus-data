@@ -58,7 +58,12 @@ function activeEntries({includeHiddenExcluded = false} = {}) {
 
 function pickerEntries() {
   const entries = activeEntries();
+  if (activeSession?.search) return entries.filter(doc => Object.hasOwn(activeSession.search.matches, doc.number));
   return showSearch ? entries.filter(doc => showSearch.has(doc.number)) : entries;
+}
+
+function searchPageEntries() {
+  return pickerEntries().slice(searchPage * perPage, (searchPage + 1) * perPage);
 }
 
 function displayNumber(number) {
@@ -160,6 +165,8 @@ function renderWorkControls() {
   const stale = activeSession ? staleDocuments(activeSession, index) : [];
   const eligible = activeEntries().filter(doc => selected.has(doc.number) && doc.state !== "excluded");
   const overlap = !showSearch && !activeSession && eligible.some(doc => reserved(doc.number));
+  const searchScope = showSearch && !activeSession ? searchPageEntries() : [];
+  const busy = reader.getAttribute("aria-busy") === "true";
   $("review-phase").textContent = activeSession
     ? "作業中 · 文書 " + selectionDescription(activeSession.docs)
     : showSearch ? "検索プレビュー"
@@ -167,7 +174,13 @@ function renderWorkControls() {
   reader.classList.toggle("working", Boolean(activeSession));
   $("start-work").hidden = Boolean(activeSession || showSearch);
   $("start-work").disabled = Boolean(showSearch) || !sessionStore?.writable || !eligible.length || overlap
-    || reader.getAttribute("aria-busy") === "true";
+    || busy;
+  const startSearch = $("start-search-work");
+  startSearch.hidden = !searchScope.length;
+  startSearch.textContent = "検索結果で作業開始（" + searchScope.length + "文書）";
+  const searchBlocked = searchScope.some(doc => reserved(doc.number));
+  startSearch.disabled = !sessionStore?.writable || busy || searchBlocked;
+  startSearch.title = searchBlocked ? "このページに別の作業で確保中の文書があります。" : "このページの文書で作業開始";
   $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden = !activeSession;
   for (const id of ["query", "submit-search", "reset-search"]) $(id).disabled = Boolean(activeSession);
   $("submit").disabled = issuePreparing || !reviewLoaded || !canEdit() || (mode === "completed" && !edits.size);
@@ -397,17 +410,20 @@ function settings() {
 }
 
 function renderIndex() {
-  const entries = pickerEntries(), paged = mode === "completed";
+  const searchWork = Boolean(activeSession?.search);
+  const entries = pickerEntries(), paged = mode === "completed" && !searchWork;
   const pages = Math.max(1, Math.ceil(entries.length / perPage));
   const currentPage = Math.min(showSearch ? searchPage : page, pages - 1);
-  if (showSearch) searchPage = currentPage;
-  else page = currentPage;
+  if (!searchWork) {
+    if (showSearch) searchPage = currentPage;
+    else page = currentPage;
+  }
   const visible = paged ? entries.slice(currentPage * perPage, (currentPage + 1) * perPage) : entries;
   const numbers = $("numbers");
-  numbers.classList.toggle("completed-numbers", paged);
+  numbers.classList.toggle("completed-numbers", mode === "completed");
   numbers.replaceChildren(...visible.map(doc => {
     const labelNumber = doc.display_number ?? doc.number;
-    if (showSearch) {
+    if (showSearch || searchWork) {
       const node = button(String(labelNumber), () => $("document-" + doc.number)?.scrollIntoView(),
         "文書 " + labelNumber + " の検索結果へ移動");
       node.setAttribute("aria-controls", "document-" + doc.number);
@@ -439,8 +455,8 @@ function renderIndex() {
   $("page-number").textContent = (currentPage + 1) + " / " + pages;
   $("prev-page").disabled = currentPage === 0;
   $("next-page").disabled = currentPage >= pages - 1;
-  $("selection-actions").hidden = Boolean(showSearch);
-  $("selection-count").textContent = showSearch ? entries.length + " 件の文書が一致" :
+  $("selection-actions").hidden = Boolean(showSearch || searchWork);
+  $("selection-count").textContent = showSearch && !searchWork ? entries.length + " 件の文書が一致" :
     entries.filter(doc => selected.has(doc.number)).length + " 件選択";
   $("bulk-count").textContent = index.documents.filter(doc => doc.state === "bulk").length;
   $("detail-count").textContent = index.documents.filter(doc => doc.state === "detail").length;
@@ -1136,7 +1152,8 @@ function renderDocument(doc) {
     return section;
   }
   const heading = element("div", undefined, "document-heading");
-  const hits = showSearch?.get(doc.number);
+  const frozen = activeSession?.search?.matches[doc.number];
+  const hits = frozen ? new Set(frozen) : showSearch?.get(doc.number);
   const expanded = hits ? showFullSearchDocuments : showAllDocuments;
   const showingAll = expanded.has(doc.number);
   const viewLabel = all => hits ? (all ? "検索結果のみ" : "全文") : (all ? "グローバル設定" : "全部表示");
@@ -1164,6 +1181,14 @@ function renderDocument(doc) {
   if (hits) section.classList.add("search-result");
   applyView(showingAll);
   heading.append(title, view);
+  if (hits && !activeSession) {
+    const start = button("この文書の作業を開始", () => startSearchWork(doc.number));
+    start.disabled = !sessionStore.writable || Boolean(reserved(doc.number));
+    if (start.disabled) start.title = sessionStore.writable ? "別の作業で確保中の文書です。" : "プレビュー専用です。";
+    const actions = element("span", undefined, "actions");
+    actions.append(start);
+    heading.append(actions);
+  }
   header.append(heading);
   if (editing) header.append(scopeActions(doc));
   const documentAction = editing ? edits.get(doc.number + ":0:scope")?.op : undefined;
@@ -1303,7 +1328,7 @@ async function draw(focus) {
   const current = ++renderVersion;
   reviewLoaded = false;
   reader.setAttribute("aria-busy", "true");
-  const searching = Boolean(showSearch);
+  const searching = Boolean(showSearch || activeSession?.search);
   reader.classList.toggle("search-active", searching);
   $("visibility-filters").disabled = searching;
   $("search-display-note").hidden = !searching;
@@ -1314,7 +1339,7 @@ async function draw(focus) {
   if (historyOpen) renderDictionaryHistory();
   try {
     const entries = activeSession ? index.documents : activeEntries();
-    const chosen = searching ? visible : entries.filter(entry => selected.has(entry.number));
+    const chosen = searching && !activeSession ? visible : entries.filter(entry => selected.has(entry.number));
     const loaded = await Promise.all(chosen.map(entry => loadDoc(entry.number)));
     if (current !== renderVersion) return;
     selectedDictionaryVotes = dictionaryVotes(loaded);
@@ -1393,11 +1418,28 @@ function navigateSelection(action) {
 
 function startWork() {
   if (!reviewLoaded || $("start-work").disabled || activeSession) return;
-  const docs = activeEntries().filter(doc => selected.has(doc.number) &&
-    doc.state !== "excluded" && !reserved(doc.number)).map(({number, revision}) => ({number, revision}));
+  beginWork(activeEntries().filter(doc => selected.has(doc.number) && doc.state !== "excluded"));
+}
+
+function startSearchWork(number) {
+  if (!showSearch || !reviewLoaded || activeSession || !sessionStore?.writable) return;
+  const scope = searchPageEntries().filter(doc => number === undefined || doc.number === number);
+  const matches = Object.fromEntries(scope.map(doc => [doc.number, [...showSearch.get(doc.number)]]));
+  const sentenceIds = matches[number] ?? [];
+  const visibleMatch = sentenceIds.find(id => {
+    const rect = $("sentence-" + id)?.getBoundingClientRect();
+    return rect && rect.bottom > 0 && rect.top < innerHeight;
+  });
+  beginWork(scope, {search: {query: searchQuery, matches}, focusSentence: visibleMatch ?? sentenceIds[0]});
+}
+
+async function beginWork(entries, {search, focusSentence} = {}) {
+  if (entries.some(doc => reserved(doc.number))) return;
+  const docs = entries.map(({number, revision}) => ({number, revision}));
   if (!docs.length) return;
   const session = {id: crypto.randomUUID(), phase: "active", mode, queue, docs, edits: [], editors: [],
                    position: readingPosition()};
+  if (search) session.search = search;
   if (mode === "in-progress") session.dictionaryDecisions = freezeDictionaryVotes(selectedDictionaryVotes, docs);
   if (!writeSessions([...sessions, session])) return;
   cancelSearch();
@@ -1406,23 +1448,39 @@ function startWork() {
   notice();
   selected.clear();
   for (const doc of docs) selected.add(doc.number);
-  draw();
+  if (search) showFullSearchDocuments.clear();
+  await draw();
+  if (focusSentence !== undefined && activeSession?.id === session.id) {
+    $("sentence-" + focusSentence)?.scrollIntoView({block: "nearest"});
+    rememberWork();
+  }
+}
+
+function restoreReviewSelection(session) {
+  selected.clear();
+  if (session.search && mode === "completed") {
+    $("query").value = searchQuery;
+    const previous = new Set(preferences.selected ?? []);
+    for (const doc of activeEntries()) if (previous.has(doc.number)) selected.add(doc.number);
+  }
 }
 
 function leaveWork(phase) {
   if (!activeSession) return false;
+  const session = activeSession;
   const next = phase === "paused" ? sessions.map(session => session.id === activeSession.id
     ? {...session, phase, position: readingPosition(), edits: [...edits], editors: [...editors]} : session)
     : sessions.filter(session => session.id !== activeSession.id);
   if (!writeSessions(next)) return false;
   storedEdits();
-  selected.clear();
+  restoreReviewSelection(session);
   notice();
   return true;
 }
 
 async function showActiveWork() {
   updateMode(activeSession.mode, activeSession.queue);
+  if (activeSession.search) $("query").value = activeSession.search.query;
   const position = activeSession.position;
   const id = activeSession.id;
   selected.clear();
@@ -1600,7 +1658,7 @@ async function prepareIssue() {
     const next = sessions.filter(item => item.id !== session.id);
     if (!writeSessions([...next, prepared])) return;
     storedEdits();
-    selected.clear();
+    restoreReviewSelection(session);
     draw();
     showPreparedIssue(prepared, true);
   } catch (error) {
@@ -1809,6 +1867,10 @@ function configure() {
     const position = entries.findIndex(doc => (doc.display_number ?? doc.number) === requested);
     if (position < 0) { $("status").textContent = "この一覧に文書 " + requested + " はありません。"; return; }
     const {number} = entries[position];
+    if (activeSession?.search) {
+      $("document-" + number)?.scrollIntoView();
+      return;
+    }
     if (showSearch) {
       searchPage = Math.floor(position / perPage);
       await draw();
@@ -1843,6 +1905,7 @@ function configure() {
   $("prev-page").addEventListener("click", () => turnPage(-1));
   $("next-page").addEventListener("click", () => turnPage(1));
   $("start-work").addEventListener("click", startWork);
+  $("start-search-work").addEventListener("click", () => startSearchWork());
   $("pause-work").addEventListener("click", () => { if (leaveWork("paused")) draw(); });
   $("discard-work").addEventListener("click", () => {
     if (confirm("現在の作業を破棄しますか？") && leaveWork("discarded")) draw();
