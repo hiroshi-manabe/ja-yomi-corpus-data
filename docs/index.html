@@ -6,7 +6,7 @@
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
   <link rel="stylesheet" href="style.css?v=search-result-lines">
-  <script type="module" src="review.js?v=search-result-lines"></script>
+  <script type="module" src="review.js?v=live-search"></script>
 </head>
 <body>
   <header class="masthead">
@@ -45,8 +45,9 @@
       </div>
       <form id="search" class="selection-tools" hidden>
         <label for="query">検索</label>
-        <input id="query" placeholder="処理/しょり 済み/ずみ">
-        <button>検索</button><button id="reset-search" type="button">解除</button>
+        <input id="query" type="search" placeholder="処理/しょり 済み/ずみ">
+        <button id="submit-search">検索</button><button id="reset-search" type="button">解除</button>
+        <small id="search-feedback" role="status"></small>
       </form>
       <div class="selection-tools">
         <label>次の <input id="next-count" aria-label="次に選ぶ文書数" type="number" value="5" min="1" max="100"> 件</label>
