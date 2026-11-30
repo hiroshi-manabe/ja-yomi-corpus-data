@@ -6,7 +6,7 @@
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
   <link rel="stylesheet" href="style.css?v=search-result-lines">
-  <script type="module" src="review.js?v=stale-edit-replay"></script>
+  <script type="module" src="review.js?v=submission-return-to-editor"></script>
 </head>
 <body>
   <header class="masthead">
@@ -104,13 +104,11 @@
     <dialog id="submission-result" aria-labelledby="submission-result-title">
       <h2 id="submission-result-title">GitHub にイシューを提出できましたか？</h2>
       <p id="submission-scope"></p>
-      <p>提出できなかった場合は、保存した本文で再試行できます。提出済みにすると、取り込みが終わるまでこのブラウザーで対象文書を選び直せません。</p>
-      <p id="submission-stale" hidden>対象が更新されたため、この下書きは再提出できません。本文は引き続き確認できます。</p>
+      <p>提出済みを選ぶと、取り込みが終わるまでこのブラウザーで対象文書を選び直せません。</p>
       <p id="submission-error" role="alert" hidden></p>
       <form method="dialog" class="actions">
-        <button autofocus>下書きを残す</button>
-        <button id="retry-issue" type="button">GitHub で再試行</button>
-        <button id="confirm-submitted" class="primary" type="button">提出済みにする</button>
+        <button id="confirm-unsubmitted" type="button" autofocus>未提出</button>
+        <button id="confirm-submitted" class="primary" type="button">提出済み</button>
       </form>
     </dialog>
     <dialog id="change-selection" aria-labelledby="change-selection-title">

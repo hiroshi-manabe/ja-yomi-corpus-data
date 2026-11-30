@@ -1754,9 +1754,10 @@ async function prepareIssue() {
       return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction);
     });
     const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
+    const reviewDraft = {...activeSession, position: readingPosition(), edits: [...edits], editors: [...editors]};
     const prepared = {...session, id: crypto.randomUUID(), phase: "prepared", ...submission,
                       docs: session.docs.filter(doc => Object.hasOwn(submission.payload.revisions, doc.number)),
-                      edits: [], editors: []};
+                      edits: [], editors: [], reviewDraft};
     const next = sessions.filter(item => item.id !== session.id);
     if (!writeSessions([...next, prepared])) return;
     storedEdits();
@@ -1850,13 +1851,45 @@ function showSubmissionResult() {
   const session = currentPreparedIssue();
   if (!session || $("submission-result").open) return;
   if (issueVisit?.id === session.id) trackIssueVisit(undefined);
-  const stale = staleIssue(session);
   $("submission-scope").textContent = session.docs.length
     ? "文書 " + selectionDescription(session.docs) : "辞書登録履歴";
-  $("retry-issue").hidden = stale;
-  $("submission-stale").hidden = !stale;
   $("submission-error").hidden = true;
   $("submission-result").showModal();
+}
+
+async function returnToEditing() {
+  const session = currentPreparedIssue();
+  if (!session) return;
+  const historyActions = session.payload.dictionary_actions;
+  const draft = session.reviewDraft;
+  let error;
+  if (draft && (activeSession || draft.docs.some(({number}) =>
+    submissionReservation(sessions, index, number, session.id)))) {
+    error = "別の作業で文書を使用中です。その作業を終えてから戻ってください。";
+  } else if ((historyActions || draft) && !writeSessions(sessions.flatMap(item =>
+      item.id === session.id ? (draft ? [draft] : []) : [item]))) {
+    error = $("session-notice").textContent;
+  }
+  if (error) {
+    $("submission-error").textContent = error;
+    $("submission-error").hidden = false;
+    return;
+  }
+  $("submission-result").close();
+  if (draft) {
+    clearPreparedIssue();
+    setHistoryOpen(false);
+    await showActiveWork();
+  } else if (historyActions) {
+    const pending = new Map([...historyActions, ...(preferences.dictionaryDraft ?? [])]
+      .map(action => [action.id, action]));
+    savePreferences({dictionaryDraft: [...pending.values()]});
+    clearPreparedIssue();
+    setHistoryOpen(true);
+    renderSavedSessions();
+  } else {
+    notice("以前の下書きのため、イシュー本文のみ保存されています。");
+  }
 }
 
 async function searchCompleted(query, {restore = false, version = cancelSearch()} = {}) {
@@ -2040,12 +2073,7 @@ function configure() {
   document.addEventListener("close", issueTabReturned, true);
   setInterval(refreshSubmissions, 60000);
   $("issue-submitted").addEventListener("click", showSubmissionResult);
-  $("retry-issue").addEventListener("click", () => {
-    const session = currentPreparedIssue();
-    if (!session || staleIssue(session)) return;
-    $("submission-result").close();
-    showPreparedIssue(session, true);
-  });
+  $("confirm-unsubmitted").addEventListener("click", returnToEditing);
   $("confirm-submitted").addEventListener("click", () => {
     const session = currentPreparedIssue();
     if (!session) return;
