@@ -468,7 +468,8 @@ function renderIndex() {
         else selected.add(doc.number);
         draw();
       });
-    }, "文書 " + labelNumber + " · " + (doc.state === "excluded" ? "除外済み" : doc.count + " 文"));
+    }, "文書 " + labelNumber + " · " + (doc.state === "excluded" ?
+      (doc.pre_screened ? "事前スクリーニングで除外" : "除外済み") : doc.count + " 文"));
     if (doc.state === "excluded") node.classList.add("excluded-number");
     const reservation = reserved(doc.number);
     if (reservation) {
@@ -1233,6 +1234,17 @@ function editorView(doc, sentence) {
   return box;
 }
 
+function screenedPlaceholder(number, sentence) {
+  const placeholder = element("div", undefined, "excluded-placeholder");
+  placeholder.append(element("div", "事前スクリーニングで除外"));
+  const command = "python3 scripts/inspect_yomi_screening.py " + number +
+    (sentence === undefined ? "" : " --sentence " + sentence);
+  const local = element("div");
+  local.append(document.createTextNode("ローカルで確認 "), element("code", command));
+  placeholder.append(local);
+  return placeholder;
+}
+
 function renderDocument(doc) {
   const section = element("article", undefined, "document");
   section.id = "document-" + doc.number;
@@ -1244,7 +1256,9 @@ function renderDocument(doc) {
   if (doc.state === "excluded") {
     header.append(title);
     section.classList.add("excluded-document");
-    section.append(element("p", "この文書は除外されました。", "excluded-placeholder"));
+    section.append(doc.pre_screened
+      ? screenedPlaceholder(displayNumber(doc.number))
+      : element("p", "この文書は除外されました。", "excluded-placeholder"));
     return section;
   }
   const heading = element("div", undefined, "document-heading");
@@ -1309,7 +1323,9 @@ function renderDocument(doc) {
       op.doc === doc.number && op.sentence === sentence.number &&
       (op.layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op)));
     if (sentence.status === "excluded") {
-      if (!detail) section.append(element("p", "この位置の文は除外されました。", "excluded-placeholder"));
+      if (!detail) section.append(sentence.pre_screened
+        ? screenedPlaceholder(displayNumber(doc.number), sentence.number)
+        : element("p", "この位置の文は除外されました。", "excluded-placeholder"));
       continue;
     }
     if (detail && !sentence.detail?.length) continue;
