@@ -1,7 +1,8 @@
 import {allocateRangeReadings, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=live-search";
-import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes, isAnnotationEdit,
+import {canExtendReviewRange, candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
+  isAnnotationEdit, isKanaReviewUnit,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=stale-edit-replay";
+  submissionReservation} from "./review-sessions.js?v=kana-range-review";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -581,6 +582,15 @@ function votedDictionaryBadge(entry, editing) {
   return [badge, info];
 }
 
+function resetReviewExtensions(doc, sentence, unit) {
+  for (const [key, op] of edits) {
+    if (op.doc !== doc.number || op.sentence !== sentence.number || !["clear", "mark_kana"].includes(op.op) ||
+        !op.include || unit.start >= op.include[1] || unit.end <= op.include[0]) continue;
+    const {include, ...base} = op;
+    storeEdit(key, base);
+  }
+}
+
 function readingChoice(doc, sentence, unit, indexAt) {
   const base = doc.number + ":" + sentence.number + ":" + unit.start;
   const key = base + (unit.layout ? ":" + JSON.stringify(unit.layout) : "");
@@ -590,14 +600,7 @@ function readingChoice(doc, sentence, unit, indexAt) {
   const choices = unit.choices.map(choice => choice.reading);
   function change(reading) {
     if (priorKey !== key) edits.delete(priorKey);
-    if (reading !== null && existing?.op === "clear") {
-      for (const [affected, op] of edits) {
-        if (op.doc !== doc.number || op.sentence !== sentence.number || op.op !== "clear" || !op.include ||
-            unit.start >= op.include[1] || unit.end <= op.include[0]) continue;
-        const {include, ...clear} = op;
-        storeEdit(affected, clear);
-      }
-    }
+    if (reading !== null && existing?.op === "clear") resetReviewExtensions(doc, sentence, unit);
     if (reading !== null && reading === unit.reading) record(key, null);
     else record(key, {op: reading === null ? "clear" : "reading", doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, reading,
@@ -614,6 +617,34 @@ function readingChoice(doc, sentence, unit, indexAt) {
       draw(key + ":" + indexAt);
     } else change(null);
   }};
+}
+
+function bindKanaMark(box, doc, sentence, unit) {
+  const layoutKey = unit.layout ? ":" + JSON.stringify(unit.layout) : "";
+  const key = doc.number + ":" + sentence.number + ":" + unit.start + ":kana-review" + layoutKey;
+  const marked = edits.has(key);
+  box.classList.add("kana-review-control");
+  box.classList.toggle("cleared", marked);
+  box.setAttribute("role", "button");
+  box.setAttribute("aria-pressed", String(marked));
+  box.setAttribute("aria-label", unit.surface + "を詳細処理に送る");
+  box.dataset.focus = key;
+  box.tabIndex = 0;
+  const toggle = event => {
+    if (event.target.closest("button") || !canEdit()) return;
+    if (marked) resetReviewExtensions(doc, sentence, unit);
+    record(key, marked ? null : {
+      op: "mark_kana", doc: doc.number, sentence: sentence.number,
+      span: [unit.start, unit.end], prior: unit.reading, ...(unit.layout ? {layout: unit.layout} : {})
+    });
+    draw(key);
+  };
+  box.addEventListener("click", toggle);
+  box.addEventListener("keydown", event => {
+    if (event.target !== box || !["Enter", " "].includes(event.key)) return;
+    event.preventDefault();
+    toggle(event);
+  });
 }
 
 function bindRuby(node, control) {
@@ -667,6 +698,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   if (unit.review.length) box.classList.add("reading-review");
   if (!unit.target) {
     appendSurface(box, 0, chars.length);
+    if (editing && doc.state === "bulk" && isKanaReviewUnit(unit)) bindKanaMark(box, doc, sentence, unit);
     return box;
   }
   const control = editing ? readingChoice(doc, sentence, unit, 0) : {
@@ -994,7 +1026,7 @@ function bulkClearedRanges(doc, sentence, units) {
   const bySpan = new Map(units.map((u, i) => [u.start + ":" + u.end, i]));
   const groups = [];
   for (const [editKey, op] of edits) {
-    if (!editKey.startsWith(key) || op.op !== "clear") continue;
+    if (!editKey.startsWith(key) || !["clear", "mark_kana"].includes(op.op)) continue;
     const i = bySpan.get(op.span.join(":"));
     if (i === undefined || (op.layout && JSON.stringify(units[i].layout) !== JSON.stringify(op.layout))) continue;
     if (!op.layout && units[i].layout?.choice != null) continue;
@@ -1015,7 +1047,6 @@ function bulkClearedRanges(doc, sentence, units) {
     const {first, last, members} = group;
     const line = element("div", undefined, "actions");
     line.append(element("span", "詳細処理の範囲 " + surfaceText(units.slice(first, last + 1))));
-    const kana = unit => unit && !unit.target && unit.reading && /^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface);
     const setBounds = (left, right) => {
       for (const {editKey, op} of members) {
         storeEdit(editKey, {...op, include: [units[left].start, units[right].end]});
@@ -1023,8 +1054,8 @@ function bulkClearedRanges(doc, sentence, units) {
       rememberWork();
       draw();
     };
-    if (kana(units[first-1])) line.append(button("← かなを足す", () => setBounds(first-1, last)));
-    if (kana(units[last+1])) line.append(button("かなを足す →", () => setBounds(first, last+1)));
+    if (canExtendReviewRange(units[first-1])) line.append(button("← かなを足す", () => setBounds(first-1, last)));
+    if (canExtendReviewRange(units[last+1])) line.append(button("かなを足す →", () => setBounds(first, last+1)));
     if (members.some(({op}) => op.include)) {
       line.append(button("追加を取り消す", () => {
         for (const {editKey, op} of members) {
@@ -1071,7 +1102,7 @@ function detailComment(doc, sentence) {
     if (!prior && comment) {
       const {changes, drafts} = detailWork(scope);
       if ((changes.length || drafts.length) &&
-          !confirm("コメントを提出すると、この行の区切りと読みの編集は提出されません。続けますか？")) {
+          !confirm("コメントを提出すると、この行の区切り・読みの編集と辞書登録の指定は提出されません。続けますか？")) {
         field.value = "";
         return;
       }
@@ -1097,6 +1128,15 @@ function detailComment(doc, sentence) {
   return box;
 }
 
+function confirmRegistrationBoundaryChange() {
+  const dialog = $("registration-boundary-confirm");
+  dialog.returnValue = "cancel";
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "change"), {once: true});
+    dialog.showModal();
+  });
+}
+
 function detailRangeEditor(doc, sentence, span, onChange) {
   const key = doc.number + ":" + sentence.number + ":" + span[0] + ":review-range";
   const saved = edits.get(key);
@@ -1111,9 +1151,16 @@ function detailRangeEditor(doc, sentence, span, onChange) {
   const markers = element("div", undefined, "range-markers");
   const baseline = saved?.units ?? original;
   const units = structuredClone(baseline);
-  const draft = editors.get(key) ?? {units, reference: structuredClone(units)};
-  const validUnits = () => draft.units.every(unit =>
-    (!unit.reading || /^[ァ-ヺー]+$/u.test(unit.reading)) && validReading(unit));
+  const draft = editors.get(key) ?? {units, reference: structuredClone(units), register: saved?.register ?? []};
+  draft.register ??= [];
+  const validUnits = () => {
+    let start = span[0];
+    return draft.units.every(unit => {
+      const registered = draft.register.some(([lo]) => lo === start);
+      start += [...unit.surface].length;
+      return (unit.reading ? /^[ァ-ヺー]+$/u.test(unit.reading) : !registered) && validReading(unit);
+    });
+  };
   function saveRange(warning = "") {
     draft.warning = warning || (validUnits() ? "" : "読みを確認してください。");
     status.textContent = draft.warning;
@@ -1122,8 +1169,9 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       rememberWork();
     } else {
       editors.delete(key);
-      record(key, printUnits(draft.units) === printUnits(original) ? null : {
-        op: "replace_range", doc: doc.number, sentence: sentence.number, span, units: structuredClone(draft.units)
+      record(key, printUnits(draft.units) === printUnits(original) && !draft.register.length ? null : {
+        op: "replace_range", doc: doc.number, sentence: sentence.number, span, units: structuredClone(draft.units),
+        ...(draft.register.length ? {register: structuredClone(draft.register)} : {})
       });
     }
     onChange();
@@ -1143,7 +1191,12 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       markers.append(element("span", char));
       if (i === chars.length-1) continue;
       const at = i + 1;
-      const marker = button(cuts.has(at) ? "/" : "=", () => {
+      const marker = button(cuts.has(at) ? "/" : "=", async () => {
+        const cut = span[0] + at;
+        const affected = ([start, end]) => cuts.has(at) ? start === cut || end === cut : start < cut && cut < end;
+        if (draft.register.some(affected) && !await confirmRegistrationBoundaryChange()) return;
+        if (!box.isConnected || !canEdit()) return;
+        draft.register = draft.register.filter(unit => !affected(unit));
         if (!draft.warning && validUnits()) draft.reference = structuredClone(draft.units);
         if (!cuts.delete(at)) cuts.add(at);
         const edges = [0, ...[...cuts].sort((a,b) => a-b), chars.length];
@@ -1158,17 +1211,38 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       marker.className = "boundary-join-toggle";
       markers.append(marker);
     }
+    let start = span[0];
     for (const unit of draft.units) {
+      const end = start + [...unit.surface].length;
+      const range = [start, end];
+      start = end;
+      const matches = ([a,b]) => a === range[0] && b === range[1];
+      const item = element("div", undefined, "range-reading-unit");
       const label = element("label", unit.surface + " ");
       const field = element("input");
       field.value = unit.reading ?? "";
       field.setAttribute("aria-label", unit.surface + " の読み");
+      const registration = element("label");
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.setAttribute("aria-label", unit.surface + "の辞書登録");
+      checkbox.checked = draft.register.some(matches);
+      const validEntry = () => /^[ァ-ヺー]+$/u.test(unit.reading ?? "") && validReading(unit);
+      checkbox.disabled = !validEntry() && !checkbox.checked;
       field.addEventListener("input", () => {
         unit.reading = katakana(field.value.trim()) || null;
+        checkbox.disabled = !validEntry() && !checkbox.checked;
+        saveRange();
+      });
+      checkbox.addEventListener("change", () => {
+        draft.register = draft.register.filter(registered => !matches(registered));
+        if (checkbox.checked) draft.register.push(range);
         saveRange();
       });
       label.append(field);
-      rows.append(label);
+      registration.append(checkbox, document.createTextNode(" 辞書登録"));
+      item.append(label, registration);
+      rows.append(item);
     }
     box.append(markers, rows, element("small", "元の読み " + draft.reference.map(unit => unit.reading ?? "").join("")),
       status);
@@ -1770,7 +1844,7 @@ async function prepareIssue() {
         const active = layout.rule ? Boolean(activeSession.boundaryJoins?.includes(layout.rule)) === layout.join :
           layout.dictionary ? layout.dictionary.every(selectedJoin) && !op.span.some(selectedJoin) : choice === layout.choice;
         if (active) layoutReadings.push(op);
-      } else if (!(["reading", "clear"].includes(op.op) && (edits.has(scope + ":" + op.span[0] + ":split") ||
+      } else if (!(["reading", "clear", "mark_kana"].includes(op.op) && (edits.has(scope + ":" + op.span[0] + ":split") ||
           op.span.some(cut => edits.has(dictionaryJoinKey(scope, cut)))))) {
         operations.push(op);
       }

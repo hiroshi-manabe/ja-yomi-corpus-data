@@ -53,6 +53,10 @@ const skipped = row => row.status.startsWith("skip_");
 const sentenceIn = (doc, number) => doc?.sentences.find(row => row.number === number && row.status !== "excluded");
 const spanUnit = (units, [start, end]) => units.find(unit => unit.start === start && unit.end === end);
 const sameSpan = (first, second) => first?.[0] === second?.[0] && first?.[1] === second?.[1];
+export const canExtendReviewRange = unit => Boolean(unit && !unit.target && unit.reading &&
+  /^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface));
+export const isKanaReviewUnit = unit => canExtendReviewRange(unit) &&
+  /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(unit.surface);
 
 function availableRow(row) {
   return row?.restorable ? {...row, ...row.restorable} : row;
@@ -118,9 +122,9 @@ function replayableEdit(edit, doc, previous) {
   if (edit.op === "exclude") return base !== undefined;
   const available = availableRow(row), units = available?.units ?? [];
   if (edit.layout) return base !== undefined;
-  if (edit.op === "reading" || edit.op === "clear") {
+  if (edit.op === "reading" || edit.op === "clear" || edit.op === "mark_kana") {
     const unit = spanUnit(units, edit.span);
-    if (!unit?.target || unit.reading !== edit.prior) return false;
+    if ((edit.op === "mark_kana" ? !isKanaReviewUnit(unit) : !unit?.target) || unit.reading !== edit.prior) return false;
     if (edit.op === "reading") return unit.choices.some(choice => choice.reading === edit.reading);
     const [start, end] = edit.include ?? edit.span;
     const range = unitsIn(available, [start, end]);
@@ -171,7 +175,7 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
     }
   }
   for (const [key, edit] of kept) {
-    if (!stale.has(edit.doc) || edit.op !== "clear" || !edit.include || edit.layout) continue;
+    if (!stale.has(edit.doc) || !["clear", "mark_kana"].includes(edit.op) || !edit.include || edit.layout) continue;
     const row = availableRow(sentenceIn(compatible.get(edit.doc), edit.sentence));
     const dependencies = [key];
     for (const unit of unitsIn(row, edit.include)) {
@@ -181,7 +185,7 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
           op.sentence === edit.sentence && sameSpan(op.span, [unit.start, unit.end]));
         if (dependent) dependencies.push(dependent[0]);
         else kept.delete(key);
-      } else if (!unit.reading || !/^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface)) {
+      } else if (!canExtendReviewRange(unit)) {
         kept.delete(key);
       }
     }
@@ -291,7 +295,7 @@ export function freezeDictionaryVotes(votes, docs) {
 }
 
 export const isAnnotationEdit = op =>
-  ["replace_range", "replace_units", "reading", "clear", "split_reading", "keep_kana_boundary", "resolve_boundary",
+  ["replace_range", "replace_units", "reading", "clear", "mark_kana", "split_reading", "keep_kana_boundary", "resolve_boundary",
     "join_dictionary_boundaries", "revert"].includes(op.op);
 
 export function prepareSubmission(session, selected, edits, candidateKeys = new Set(), votes = new Map()) {

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=source-space-markers">
-  <script type="module" src="review.js?v=pre-screened-exclusions"></script>
+  <link rel="stylesheet" href="style.css?v=kana-range-review">
+  <script type="module" src="review.js?v=kana-range-review"></script>
 </head>
 <body>
   <header class="masthead">
@@ -118,6 +118,14 @@
         <button value="keep" autofocus>続ける</button>
         <button value="pause">作業を中断</button>
         <button value="discard">破棄して変更</button>
+      </form>
+    </dialog>
+    <dialog id="registration-boundary-confirm" aria-labelledby="registration-boundary-title">
+      <h2 id="registration-boundary-title">区切りを変更しますか？</h2>
+      <p>区切りを変更すると、対象範囲の辞書登録チェックが外れます。</p>
+      <form method="dialog" class="actions">
+        <button value="cancel" autofocus>キャンセル</button>
+        <button value="change">区切りを変更</button>
       </form>
     </dialog>
     <section id="reader" aria-label="本文" aria-busy="true"></section>

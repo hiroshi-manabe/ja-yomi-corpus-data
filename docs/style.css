@@ -143,6 +143,8 @@ rt { font-size: .49em; user-select: none; }
 .reading-review { text-decoration: underline dotted; text-underline-offset: .17em; }
 .edited { background: var(--accent-soft); }
 .cleared { border-bottom: 2px dashed var(--focus); }
+.kana-review-control { cursor: pointer; }
+.kana-review-control:hover { background: var(--accent-soft); }
 .sentence.skipped:not(.search-hit) { background: var(--skip-sheet); }
 .skipped .text { color: #6d756c; }
 .skipped .id, .skipped .sentence-note { color: var(--skip-ink); }
@@ -235,7 +237,8 @@ a { color: var(--accent); }
 .review-comment textarea { width: 100%; }
 .detail-range, .range-actions { margin: .35rem 0; }
 .range-markers, .range-readings { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
-.range-readings input { width: min(10em, 40vw); }
+.range-readings input:not([type=checkbox]) { width: min(10em, 40vw); }
+.range-reading-unit { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem; }
 
 .detail-editors { min-width: 0; border: 0; padding: 0; margin: .35rem 0; }
 .detail-editors:disabled { opacity: .48; }
