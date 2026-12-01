@@ -531,7 +531,7 @@ function dictionaryBadge(entry, text, editing) {
   return badge;
 }
 
-function votedDictionaryBadge(entry, editing) {
+function votedDictionaryBadge(entry, editing, prefix) {
   const key = candidateKey(entry);
   const vote = selectedDictionaryVotes.get(key);
   const decision = activeSession?.dictionaryDecisions?.[key] ?? vote;
@@ -540,7 +540,7 @@ function votedDictionaryBadge(entry, editing) {
   const proposal = decision ? decision.proposal : entry.decision.proposal;
   const surface = proposal?.lemma ?? entry.surface;
   const reading = proposal?.reading ?? entry.reading;
-  const text = "辞書候補 · " + surface + "（" + hiragana(reading) + "）";
+  const text = prefix + surface + "（" + hiragana(reading) + "）";
   const toggle = editing && mode === "in-progress" && vote;
   const badge = toggle ? button(text, () => {
     if (!canEdit()) return;
@@ -580,6 +580,51 @@ function votedDictionaryBadge(entry, editing) {
   }
   info.append(reasons);
   return [badge, info];
+}
+
+function dictionaryNotes(entries, editing) {
+  const candidates = new Map(), registrations = new Map();
+  for (const entry of entries ?? []) {
+    if (entry.kind === "candidate" || entry.kind === "proposed") {
+      const key = entry.kind === "candidate" ? candidateKey(entry) : dictionaryKey(entry);
+      const previous = candidates.get(key);
+      if (!previous || (entry.kind === "candidate" && previous.kind === "proposed")) candidates.set(key, entry);
+    } else if (entry.kind === "registered" && (entry.review_registered || entry.lemma ||
+        index.dictionary_history?.some(item =>
+          item.surface === entry.surface && item.reading === entry.reading &&
+          item.events?.some(event => event.action === "registered" || event.action === "rejected")))) {
+      registrations.set(JSON.stringify([entry.surface, entry.reading]), entry);
+    }
+  }
+  if (!candidates.size && !registrations.size) return null;
+
+  const notes = element("ul", undefined, "dictionary-notes");
+  const grouped = candidates.size > 1;
+  const controls = element("ul", undefined, "dictionary-candidates");
+  for (const entry of candidates.values()) {
+    const prefix = grouped ? "" : "辞書候補 · ";
+    const item = element("li", undefined, "dictionary-candidate");
+    if (entry.kind === "candidate") {
+      item.append(...votedDictionaryBadge(entry, editing, prefix));
+    } else {
+      item.classList.add("dictionary-proposed");
+      const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
+      item.append(dictionaryBadge(entry, prefix + term + "（" + entry.reading + "）", editing));
+    }
+    (grouped ? controls : notes).append(item);
+  }
+  if (grouped) {
+    const group = element("li", undefined, "dictionary-candidate");
+    const disclosure = element("details");
+    disclosure.append(element("summary", "辞書候補（" + candidates.size + "件）", "dictionary-vote-label"), controls);
+    group.append(disclosure);
+    notes.append(group);
+  }
+  for (const entry of registrations.values()) {
+    const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
+    notes.append(element("li", "辞書登録済み · " + term + "（" + entry.reading + "）", "dictionary-registered"));
+  }
+  return notes;
 }
 
 function resetReviewExtensions(doc, sentence, unit) {
@@ -1403,7 +1448,8 @@ function renderDocument(doc) {
       continue;
     }
     if (detail && !sentence.detail?.length) continue;
-    const hasChange = restoring || sentence.unskipped || sentence.dictionary?.length || splitSuggestions || dictionaryJoins ||
+    const dictionary = dictionaryNotes(sentence.dictionary, annotationEditing);
+    const hasChange = restoring || sentence.unskipped || dictionary || splitSuggestions || dictionaryJoins ||
       sentence.highlightedSpaces.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
@@ -1453,24 +1499,7 @@ function renderDocument(doc) {
       row.append(element("p", notes[status] + qualifier, "sentence-note"));
     }
     row.append(...footnotes.map(renderReadingSource));
-    if (sentence.dictionary?.length) {
-      const entries = element("ul", undefined, "dictionary-notes");
-      for (const entry of sentence.dictionary) {
-        if (entry.kind === "candidate") {
-          const item = element("li", undefined, "dictionary-candidate");
-          item.append(...votedDictionaryBadge(entry, annotationEditing));
-          entries.append(item);
-          continue;
-        }
-        const proposed = entry.kind === "proposed";
-        const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
-        const item = element("li", undefined, proposed ? "dictionary-proposed" : "dictionary-registered");
-        const text = (proposed ? "登録候補" : "辞書登録済み") + " · " + term + "（" + entry.reading + "）";
-        item.append(dictionaryBadge(entry, text, annotationEditing));
-        entries.append(item);
-      }
-      row.append(entries);
-    }
+    if (dictionary) row.append(dictionary);
     if (detail) {
       const scope = doc.number + ":" + sentence.number;
       const commenting = Boolean(edits.get(scope + ":review-comment")?.comment);

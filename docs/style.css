@@ -191,6 +191,9 @@ rt { font-size: .49em; user-select: none; }
 .dictionary-notes .dictionary-candidate { padding: 0; background: none; }
 .dictionary-vote-label { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #f8ebd5; }
 .dictionary-vote-label.cancelled { text-decoration: line-through; background: #eeeee6; }
+.dictionary-candidate > details > summary { display: list-item; list-style-position: inside; cursor: pointer; }
+.dictionary-candidates { list-style: none; padding: 4px 0 0 12px; }
+.dictionary-candidates > li + li { margin-top: 3px; }
 .dictionary-info { display: inline; margin-inline-start: .45em; }
 .dictionary-info summary { display: inline; list-style: none; }
 .dictionary-info summary::-webkit-details-marker { display: none; }
