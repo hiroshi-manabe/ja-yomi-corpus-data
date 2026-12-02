@@ -1378,13 +1378,57 @@ function detailRangeEditor(doc, sentence, span, onChange) {
   return box;
 }
 
+function sentenceAnnotationEdits(doc, sentence) {
+  return [...edits].filter(([, op]) => op.doc === doc.number && op.sentence === sentence.number && isAnnotationEdit(op));
+}
+
+function requiredBoundaryChoices(doc, sentence) {
+  return new Set((sentence.units ?? []).flatMap(unit => readingSplits(unit, doc.state)
+    .filter(option => option.required).map(option => unit.start + ":" + option.choice)));
+}
+
+function resolvesRequiredBoundary(op, required) {
+  return ["split_reading", "keep_kana_boundary"].includes(op.op) && required.has(op.span[0] + ":" + op.choice);
+}
+
+function openSentenceEditor(doc, sentence, text, key) {
+  if (editors.has(key)) return;
+  if (sentenceAnnotationEdits(doc, sentence).some(([, op]) => op.op === "clear" || op.op === "mark_kana")) {
+    notice("読みの取り消しや詳細処理の指定を解除してから編集してください。");
+    return;
+  }
+  const rendered = [...text.querySelectorAll(".unit")].map(node => node.reviewUnit).filter(Boolean);
+  const units = [];
+  if (rendered.length) {
+    for (const unit of rendered) units.push({surface: unit.surface, reading: readingChoice(doc, sentence, unit, 0).displayed});
+  } else if (sentence.tentative_boundary?.units.length) {
+    const joins = new Map(sentence.tentative_boundary.joins?.map(({cut, rule}) => [cut, rule]));
+    for (const [start, , surface] of sentence.tentative_boundary.units) {
+      if (units.length && activeSession.boundaryJoins?.includes(joins.get(start))) units.at(-1).surface += surface;
+      else units.push({surface});
+    }
+  } else units.push({surface: sentence.text});
+  editors.set(key, {value: printUnits(edits.get(key)?.units ?? units)});
+  rememberWork();
+  draw();
+}
+
 function editorView(doc, sentence) {
   const key = doc.number + ":" + sentence.number + ":line";
   const state = editors.get(key);
   const saved = edits.get(key);
   const box = element("div", undefined, "editor");
+  const revert = () => {
+    if (!canEdit()) return;
+    for (const [editKey] of sentenceAnnotationEdits(doc, sentence)) edits.delete(editKey);
+    editors.delete(key);
+    const rules = new Set(sentence.tentative_boundary?.joins?.map(({rule}) => rule));
+    const boundaryJoins = activeSession.boundaryJoins?.filter(rule => !rules.has(rule));
+    replaceSession({...activeSession, boundaryJoins, edits: [...edits], editors: [...editors]});
+    draw();
+  };
   if (!state) {
-    if (saved?.units) box.append(element("output", printUnits(saved.units)));
+    if (saved?.units) box.append(element("output", printUnits(saved.units)), button("リバート", revert));
     return box;
   }
   const field = element("textarea");
@@ -1409,7 +1453,14 @@ function editorView(doc, sentence) {
         throw new Error("読みと表記の対応を確認してください。例外として確定する場合は理由を入力してください。");
       }
       if (unusual.length && !confirm("読みの例外を適用しますか？")) return;
-      record(key, {op: "replace_units", doc: doc.number, sentence: sentence.number, units,
+      if (!canEdit()) return;
+      const required = requiredBoundaryChoices(doc, sentence);
+      const previous = sentenceAnnotationEdits(doc, sentence);
+      const resolutions = previous.filter(([, op]) => resolvesRequiredBoundary(op, required));
+      if (resolutions.length !== required.size) throw new Error("「?」を「=」か「/」にしてから編集してください。");
+      for (const [editKey] of previous) edits.delete(editKey);
+      for (const [editKey, op] of resolutions) edits.set(editKey, op);
+      storeEdit(key, {op: "replace_units", doc: doc.number, sentence: sentence.number, units,
         ...(unusual.length ? {override: {reason: comment.value.trim(), ranges: unusual.map(item => {
           const i = units.indexOf(item);
           const start = units.slice(0, i).reduce((length, unit) => length + [...unit.surface].length, 0);
@@ -1424,13 +1475,8 @@ function editorView(doc, sentence) {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); accept(); }
   });
   const actions = element("div", undefined, "actions");
-  actions.append(button("OK", accept), button("キャンセル", () => { editors.delete(key); rememberWork(); draw(); }));
-  if (saved || sentence.direct_edits) actions.append(button("リバート", () => {
-    record(key, sentence.direct_edits ? {op: "revert", doc: doc.number, sentence: sentence.number} : null);
-    editors.delete(key);
-    rememberWork();
-    draw();
-  }));
+  actions.append(button("OK", accept), button("キャンセル", () => { editors.delete(key); rememberWork(); draw(); }),
+    button("リバート", revert));
   box.append(field, comment, actions, warning);
   return box;
 }
@@ -1523,12 +1569,10 @@ function renderDocument(doc) {
     const completed = doc.state === "completed";
     const annotationEditing = editing && !sentence.status.startsWith("skip_");
     const editKey = doc.number + ":" + sentence.number + ":line";
+    const editingText = editors.has(editKey);
+    const replacedText = Boolean(edits.get(editKey)?.units);
     const splitSuggestions = sentence.units?.some(unit => readingSplits(unit, doc.state).length);
     const dictionaryJoins = doc.state === "bulk" && sentence.dictionary_joins?.length;
-    const hasLayout = splitSuggestions || tentative?.joins?.length || dictionaryJoins;
-    const pendingLayoutEdit = hasLayout && [...edits.values()].some(op =>
-      op.doc === doc.number && op.sentence === sentence.number &&
-      (op.layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op)));
     if (sentence.status === "excluded") {
       if (!detail) section.append(sentence.pre_screened
         ? screenedPlaceholder(displayNumber(doc.number), sentence.number)
@@ -1538,7 +1582,7 @@ function renderDocument(doc) {
     if (detail && !sentence.detail?.length) continue;
     const dictionary = dictionaryNotes(sentence.dictionary, annotationEditing);
     const hasReviewPoint = restoring || sentence.unskipped || dictionary || splitSuggestions || dictionaryJoins ||
-      sentence.readingPoints.length ||
+      editingText || replacedText || sentence.readingPoints.length ||
       sentence.highlightedSpaces.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
@@ -1553,19 +1597,15 @@ function renderDocument(doc) {
     if (tentative && (sentence.units || completed)) text.classList.add("boundary-guide");
     const actions = editing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
-    if (annotationEditing && !detail && !pendingLayoutEdit && (doc.state === "completed" || sentence.status === "boundary_review")) {
-      const key = doc.number + ":" + sentence.number + ":line";
-      actions.prepend(button("⚒", () => {
-        const tentative = sentence.tentative_boundary?.units.map(([, , surface]) => ({surface}));
-        if (!editors.has(key)) editors.set(key, {value: printUnits(edits.get(key)?.units || sentence.units ||
-          tentative || [{surface: sentence.text}])});
-        rememberWork();
-        draw();
-      }, "区切りと読みを編集"));
+    if (annotationEditing && !detail && (doc.state === "completed" || sentence.status === "boundary_review")) {
+      const editor = button("⚒", () => openSentenceEditor(doc, sentence, text, editKey), "区切りと読みを編集");
+      editor.setAttribute("aria-label", editor.title);
+      actions.prepend(editor);
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
     const footnotes = [];
-    const readingEditing = annotationEditing && !detail && !(hasLayout && (editors.has(editKey) || edits.has(editKey)));
+    const readingEditing = annotationEditing && !detail && !replacedText;
+    text.inert = editingText;
     if (sentence.units && dictionaryJoins) {
       text.append(renderDictionaryBoundaries(doc, sentence, readingEditing, footnotes));
     } else if (sentence.units && tentative && !completed) {
@@ -1573,7 +1613,7 @@ function renderDocument(doc) {
     } else if (sentence.units) {
       for (const unit of sentence.units) text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
     } else if (tentative) {
-      text.append(renderTentativeBoundary(tentative, annotationEditing, completed, sentence));
+      text.append(renderTentativeBoundary(tentative, readingEditing, completed, sentence));
     } else {
       text.append(renderSourceText(sourceText, 0, sentence));
     }
@@ -1981,10 +2021,24 @@ async function prepareIssue() {
     const candidateKeys = new Set(submitted.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed").map(dictionaryKey))));
     const operations = [], layoutReadings = [], dictionaryJoins = new Map();
+    const replacements = new Map([...edits.values()].filter(op => op.op === "replace_units")
+      .map(op => [op.doc + ":" + op.sentence, []]));
+    for (const {replayBase, ...op} of edits.values()) {
+      const required = replacements.get(op.doc + ":" + op.sentence);
+      if (!required || !["split_reading", "keep_kana_boundary"].includes(op.op)) continue;
+      const doc = renderedDocuments.get(op.doc);
+      const row = doc?.sentences.find(row => row.number === op.sentence);
+      const activeRow = row?.status.startsWith("skip_") ? restoredSentence(row) : row;
+      if (activeRow && resolvesRequiredBoundary(op, requiredBoundaryChoices(doc, activeRow))) required.push(op);
+    }
     for (const {layout, replayBase, ...op} of edits.values()) {
       const scope = op.doc + ":" + op.sentence;
       if ((layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op)) &&
           (edits.get(op.doc + ":0:scope")?.op === "skip" || edits.get(scope + ":scope")?.op === "skip")) continue;
+      if (isAnnotationEdit(op) && replacements.has(scope)) {
+        if (op.op === "replace_units") operations.push(...replacements.get(scope), op);
+        continue;
+      }
       if (op.op === "join_dictionary_boundaries") {
         if (!dictionaryJoins.has(scope)) dictionaryJoins.set(scope, {...op, cuts: []});
         dictionaryJoins.get(scope).cuts.push(...op.cuts);
