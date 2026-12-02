@@ -13,6 +13,16 @@ const notes = {
   skip_masking: "スキップ（伏せ字）",
   boundary_review: "区切りの確認が必要",
 };
+const readingConventions = new Map([
+  ["礼拝", "仏教では「らいはい」、キリスト教やイスラム教では「れいはい」。"],
+  ["競売", "裁判所の手続きでは「けいばい」。一般には「きょうばい」とも読む。"],
+  ["遺言", "法律実務では「いごん」と読むことがある。法律の話でも「ゆいごん」は使われる。"],
+  ["口腔", "医科・歯科では「こうくう」。生物学などでは「こうこう」とも読む。"],
+  ["抜糸", "一般には「ばっし」。歯科では「抜歯」と区別して「ばついと」と読むことがある。"],
+  ["化生", "仏教では「けしょう」、病理学では「かせい」。"],
+  ["開眼", "仏像や位牌の供養では「かいげん」、視力を得る意味では「かいがん」。"],
+]);
+const readingConventionPattern = new RegExp([...readingConventions.keys()].join("|"), "gu");
 const voiceGroups = "カガ キギ クグ ケゲ コゴ サザ シジ スズ セゼ ソゾ タダ チヂ ツヅ テデ トド ハバパ ヒビピ フブプ ヘベペ ホボポ".split(" ");
 const escapedKey = "ja-yomi-review-v1";
 const previewKey = escapedKey + "-preview:" + new URL("./", import.meta.url).pathname;
@@ -69,6 +79,34 @@ function groupText(text, originalOffset, highlightedSpaces) {
     }
     originalOffset += [...part].length;
   }
+  return fragment;
+}
+
+function readingConventionMatches(text) {
+  return Array.from(text.matchAll(readingConventionPattern), match => {
+    const start = [...text.slice(0, match.index)].length;
+    return {word: match[0], start, end: start + [...match[0]].length};
+  });
+}
+
+function renderSourceText(text, start, sentence) {
+  const points = sentence.readingPoints;
+  if (!points.length) return groupText(text, start, sentence.highlightedSpaces);
+  const fragment = document.createDocumentFragment();
+  const chars = [...text];
+  const end = start + chars.length;
+  let cursor = start;
+  const slice = (from, to) => groupText(chars.slice(from - start, to - start).join(""), from, sentence.highlightedSpaces);
+  for (const point of points) {
+    const from = Math.max(start, point.start), to = Math.min(end, point.end);
+    if (from >= to) continue;
+    const mark = element("span", undefined, "stage-change");
+    mark.title = readingConventions.get(point.word);
+    mark.append(slice(from, to));
+    fragment.append(slice(cursor, from), mark);
+    cursor = to;
+  }
+  fragment.append(slice(cursor, end));
   return fragment;
 }
 
@@ -728,10 +766,10 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     let cursor = start;
     for (const {cut, node} of markers) {
       if (cut < start || cut >= end) continue;
-      container.append(groupText(chars.slice(cursor, cut).join(""), unit.start + cursor, sentence.highlightedSpaces), node);
+      container.append(renderSourceText(chars.slice(cursor, cut).join(""), unit.start + cursor, sentence), node);
       cursor = cut;
     }
-    container.append(groupText(chars.slice(cursor, end).join(""), unit.start + cursor, sentence.highlightedSpaces));
+    container.append(renderSourceText(chars.slice(cursor, end).join(""), unit.start + cursor, sentence));
   }
   const alwaysHighlight = alwaysHighlightReading(unit);
   if (unit.changes.length || alwaysHighlight) {
@@ -906,7 +944,7 @@ function joinedChoices(left, right) {
   return [...all.values()];
 }
 
-function renderTentativeBoundary({units, spans, joins = []}, editing, completed, highlightedSpaces) {
+function renderTentativeBoundary({units, spans, joins = []}, editing, completed, sentence) {
   const fragment = document.createDocumentFragment();
   for (const [i, [start, end, surface]] of units.entries()) {
     if (i && !completed) {
@@ -920,7 +958,7 @@ function renderTentativeBoundary({units, spans, joins = []}, editing, completed,
     }
     const unit = element("span", undefined, completed ? "unit" : "tentative-unit");
     if (!completed && spans.some(([a, b]) => start < b && a < end)) unit.classList.add("tentative-target");
-    unit.append(groupText(surface, start, highlightedSpaces));
+    unit.append(renderSourceText(surface, start, sentence));
     fragment.append(unit);
   }
   return fragment;
@@ -1429,7 +1467,9 @@ function renderDocument(doc) {
     const restoring = skipped && sentenceAction === "unskip";
     const displayed = restoring ? restoredSentence(original) :
       saved ? {...original, ...saved, status: original.status} : original;
-    const sentence = {...displayed, highlightedSpaces: japaneseSpaceOffsets(displayed.text ?? "")};
+    const sourceText = displayed.text ?? "";
+    const sentence = {...displayed, highlightedSpaces: japaneseSpaceOffsets(sourceText),
+      readingPoints: readingConventionMatches(sourceText)};
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
@@ -1449,14 +1489,15 @@ function renderDocument(doc) {
     }
     if (detail && !sentence.detail?.length) continue;
     const dictionary = dictionaryNotes(sentence.dictionary, annotationEditing);
-    const hasChange = restoring || sentence.unskipped || dictionary || splitSuggestions || dictionaryJoins ||
+    const hasReviewPoint = restoring || sentence.unskipped || dictionary || splitSuggestions || dictionaryJoins ||
+      sentence.readingPoints.length ||
       sentence.highlightedSpaces.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     row.id = "sentence-" + sentence.number;
     if (hits?.has(sentence.number)) row.classList.add("search-hit");
     if (documentSkipped || sentenceAction === "skip" || sentence.status.startsWith("skip_")) row.classList.add("skipped");
-    else if (!hasChange && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
+    else if (!hasReviewPoint && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
     const line = element("div", undefined, "line");
     const label = element("a", String(sentence.number), "id");
     label.href = "#sentence-" + sentence.number;
@@ -1484,9 +1525,9 @@ function renderDocument(doc) {
     } else if (sentence.units) {
       for (const unit of sentence.units) text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
     } else if (tentative) {
-      text.append(renderTentativeBoundary(tentative, annotationEditing, completed, sentence.highlightedSpaces));
+      text.append(renderTentativeBoundary(tentative, annotationEditing, completed, sentence));
     } else {
-      text.append(groupText(sentence.text, 0, sentence.highlightedSpaces));
+      text.append(renderSourceText(sourceText, 0, sentence));
     }
     line.append(label, text);
     if (actions) line.append(actions);
@@ -1497,6 +1538,9 @@ function renderDocument(doc) {
       const qualifier = tentative?.source_recheck === "ok" ? "（原文の再確認では問題なし・暫定の区切り）" :
         tentative ? "（暫定の区切り）" : "";
       row.append(element("p", notes[status] + qualifier, "sentence-note"));
+    }
+    for (const word of new Set(sentence.readingPoints.map(point => point.word))) {
+      row.append(element("p", `${word}：${readingConventions.get(word)}`, "sentence-note"));
     }
     row.append(...footnotes.map(renderReadingSource));
     if (dictionary) row.append(dictionary);
