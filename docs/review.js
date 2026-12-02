@@ -307,6 +307,10 @@ function renderSavedSessions() {
         retry.disabled = !sessionStore.writable;
         actions.prepend(retry);
       }
+    } else {
+      const undo = button("未提出に戻す", () => undoSubmitted(session.id));
+      undo.disabled = !sessionStore.writable;
+      actions.append(undo);
     }
     row.append(label, actions);
     return row;
@@ -1874,6 +1878,17 @@ async function refreshSubmissions() {
     // A failed fetch leaves the lock in place until a receipt can be loaded.
   } finally {
     refreshingSubmissions = false;
+  }
+}
+
+async function undoSubmitted(id) {
+  if (!sessionStore?.writable) return;
+  await refreshSubmissions();
+  const session = sessions.find(item => item.id === id && item.phase === "submitted");
+  if (!session || !confirm("GitHubで未提出の場合に使ってください。編集とイシュー本文を保存したまま、未提出に戻しますか？")) return;
+  if (replaceSession({...session, phase: "prepared"})) {
+    notice();
+    await draw();
   }
 }
 
