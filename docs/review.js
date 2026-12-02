@@ -91,18 +91,34 @@ function readingConventionMatches(text) {
 
 function renderSourceText(text, start, sentence) {
   const points = sentence.readingPoints;
-  if (!points.length) return groupText(text, start, sentence.highlightedSpaces);
+  const anchors = sentence.detailSearchAnchors;
+  if (!points.length && !anchors.size) return groupText(text, start, sentence.highlightedSpaces);
   const fragment = document.createDocumentFragment();
   const chars = [...text];
   const end = start + chars.length;
   let cursor = start;
-  const slice = (from, to) => groupText(chars.slice(from - start, to - start).join(""), from, sentence.highlightedSpaces);
+  const slice = (from, to) => {
+    const content = document.createDocumentFragment();
+    let offset = from;
+    const append = end => {
+      content.append(groupText(chars.slice(offset - start, end - start).join(""), offset, sentence.highlightedSpaces));
+      offset = end;
+    };
+    for (const cut of anchors.keys()) {
+      if (from >= cut || cut > to) continue;
+      append(cut);
+      anchors.set(cut, content.lastElementChild);
+    }
+    append(to);
+    return content;
+  };
   for (const point of points) {
     const from = Math.max(start, point.start), to = Math.min(end, point.end);
     if (from >= to) continue;
     const mark = element("span", undefined, "stage-change");
     mark.title = readingConventions.get(point.word);
     mark.append(slice(from, to));
+    if (to === point.end) point.anchor = mark;
     fragment.append(slice(cursor, from), mark);
     cursor = to;
   }
@@ -824,17 +840,41 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   appendSurface(box, end, chars.length);
   const evidence = unit.web_evidence;
   if (evidence && control.displayed === evidence.reading) {
-    const mark = "*" + (footnotes.length + 1);
-    const id = "reading-source-" + sentence.number + "-" + unit.start;
-    footnotes.push({...evidence, id, mark, span: [unit.start, unit.end]});
-    const link = element("a", mark);
-    link.href = "#" + id;
-    link.setAttribute("aria-label", unit.surface + "の読みの根拠 " + mark);
-    const superscript = element("sup", undefined, "reading-source-mark");
-    superscript.append(link);
-    box.append(superscript);
+    footnotes.push({...evidence, anchor: box.lastElementChild, span: [unit.start, unit.end]});
   }
   return box;
+}
+
+function renderReadingFootnotes(sentence, text, notes) {
+  const chars = [...sentence.text];
+  const groups = [];
+  for (const note of notes.sort((a, b) => a.span[0] - b.span[0] || a.span[1] - b.span[1])) {
+    let group = groups.at(-1);
+    if (!group || note.span[0] >= group.span[1]) {
+      group = {span: [...note.span], anchor: note.anchor, explanations: new Set(), sources: new Map()};
+      groups.push(group);
+    } else if (note.span[1] > group.span[1]) {
+      group.span[1] = note.span[1];
+      group.anchor = note.anchor;
+    }
+    group.explanations.add(note.note_ja);
+    for (const source of note.sources ?? []) group.sources.set(source.url, source);
+  }
+  const lastMarker = new Map();
+  return groups.map((group, i) => {
+    const mark = "*" + (i + 1);
+    const id = "reading-source-" + sentence.number + "-" + (i + 1);
+    const link = element("a", mark);
+    link.href = "#" + id;
+    link.setAttribute("aria-label", chars.slice(...group.span).join("") + "の読みの注釈 " + mark);
+    const superscript = element("sup", undefined, "reading-source-mark");
+    superscript.append(link);
+    const anchor = group.anchor?.closest("ruby") ?? group.anchor;
+    if (anchor) (lastMarker.get(anchor) ?? anchor).after(superscript);
+    else text.append(superscript);
+    if (anchor) lastMarker.set(anchor, superscript);
+    return renderReadingSource({id, mark, note_ja: [...group.explanations].join(" "), sources: [...group.sources.values()]});
+  });
 }
 
 function renderReadingSource(note) {
@@ -1468,8 +1508,12 @@ function renderDocument(doc) {
     const displayed = restoring ? restoredSentence(original) :
       saved ? {...original, ...saved, status: original.status} : original;
     const sourceText = displayed.text ?? "";
+    const detailedSearch = new Set(detail ? displayed.detail?.filter(item =>
+      item.span && (item.web_search || item.sources?.length)) : []);
+    const detailSearchAnchors = new Map([...detailedSearch].map(item => item.span[1]).sort((a, b) => a - b)
+      .map(end => [end, null]));
     const sentence = {...displayed, highlightedSpaces: japaneseSpaceOffsets(sourceText),
-      readingPoints: readingConventionMatches(sourceText)};
+      readingPoints: readingConventionMatches(sourceText), detailSearchAnchors};
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
@@ -1539,10 +1583,13 @@ function renderDocument(doc) {
         tentative ? "（暫定の区切り）" : "";
       row.append(element("p", notes[status] + qualifier, "sentence-note"));
     }
-    for (const word of new Set(sentence.readingPoints.map(point => point.word))) {
-      row.append(element("p", `${word}：${readingConventions.get(word)}`, "sentence-note"));
+    for (const {word, start, end, anchor} of sentence.readingPoints) {
+      footnotes.push({span: [start, end], anchor, note_ja: `${word}：${readingConventions.get(word)}`});
     }
-    row.append(...footnotes.map(renderReadingSource));
+    for (const item of detailedSearch) {
+      footnotes.push({...item, anchor: detailSearchAnchors.get(item.span[1])});
+    }
+    row.append(...renderReadingFootnotes(sentence, text, footnotes));
     if (dictionary) row.append(dictionary);
     if (detail) {
       const scope = doc.number + ":" + sentence.number;
@@ -1562,13 +1609,13 @@ function renderDocument(doc) {
       };
       refreshRevert();
       for (const [i, item] of sentence.detail.entries()) {
-        const duplicate = item.web_search && footnotes.some(note =>
-          note.note_ja === item.note_ja && note.span[0] === item.span?.[0] && note.span[1] === item.span?.[1]);
         const span = item.span ? [...sentence.text].slice(...item.span).join("") : "";
-        if (item.sources?.length) row.append(renderReadingSource({...item, mark: span,
-          id: "detail-source-" + sentence.number + "-" + i}));
-        else if (!duplicate) row.append(element("p", (span ? span + " · " : "") + item.note_ja +
-          (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
+        if (!detailedSearch.has(item)) {
+          if (item.sources?.length) row.append(renderReadingSource({...item, mark: span,
+            id: "detail-source-" + sentence.number + "-" + i}));
+          else row.append(element("p", (span ? span + " · " : "") + item.note_ja +
+            (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
+        }
         if (annotationEditing && item.span) rangeEditors.append(detailRangeEditor(doc, sentence, item.span, refreshRevert));
       }
       if (annotationEditing) {
