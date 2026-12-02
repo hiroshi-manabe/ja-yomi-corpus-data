@@ -1488,8 +1488,8 @@ function renderDocument(doc) {
   if (hits) section.classList.add("search-result");
   applyView(showingAll);
   heading.append(title, view);
-  if (hits && !activeSession) {
-    const start = button("この文書の作業を開始", () => startSearchWork(doc.number));
+  if (doc.state === "completed" && !activeSession) {
+    const start = button("この文書を編集", () => startDocumentWork(doc));
     start.disabled = !sessionStore.writable || Boolean(reserved(doc.number));
     if (start.disabled) start.title = sessionStore.writable ? "別の作業で確保中の文書です。" : "プレビュー専用です。";
     const actions = element("span", undefined, "actions");
@@ -1750,6 +1750,15 @@ function startWork() {
   beginWork(activeEntries().filter(doc => selected.has(doc.number) && doc.state !== "excluded"));
 }
 
+function startDocumentWork(doc) {
+  if (!reviewLoaded || activeSession || !sessionStore?.writable) return;
+  if (showSearch) {
+    startSearchWork(doc.number);
+    return;
+  }
+  beginWork([doc], {returnPreview: {page, selected: [...selected]}});
+}
+
 function startSearchWork(number) {
   if (!showSearch || !reviewLoaded || activeSession || !sessionStore?.writable) return;
   const scope = searchPageEntries().filter(doc => number === undefined || doc.number === number);
@@ -1762,13 +1771,14 @@ function startSearchWork(number) {
   beginWork(scope, {search: {query: searchQuery, matches}, focusSentence: visibleMatch ?? sentenceIds[0]});
 }
 
-async function beginWork(entries, {search, focusSentence} = {}) {
+async function beginWork(entries, {search, focusSentence, returnPreview} = {}) {
   if (entries.some(doc => reserved(doc.number))) return;
   const docs = entries.map(({number, revision}) => ({number, revision}));
   if (!docs.length) return;
   const session = {id: crypto.randomUUID(), phase: "active", mode, queue, docs, edits: [], editors: [],
                    position: readingPosition()};
   if (search) session.search = search;
+  if (returnPreview) session.returnPreview = returnPreview;
   if (mode === "in-progress") session.dictionaryDecisions = freezeDictionaryVotes(selectedDictionaryVotes, docs);
   if (!writeSessions([...sessions, session])) return;
   cancelSearch();
@@ -1779,15 +1789,20 @@ async function beginWork(entries, {search, focusSentence} = {}) {
   for (const doc of docs) selected.add(doc.number);
   if (search) showFullSearchDocuments.clear();
   await draw();
-  if (focusSentence !== undefined && activeSession?.id === session.id) {
-    $("sentence-" + focusSentence)?.scrollIntoView({block: "nearest"});
-    rememberWork();
-  }
+  if (activeSession?.id !== session.id) return;
+  if (focusSentence !== undefined) $("sentence-" + focusSentence)?.scrollIntoView({block: "nearest"});
+  else if (returnPreview) $("document-" + docs[0].number)?.scrollIntoView({block: "start"});
+  else return;
+  rememberWork();
 }
 
 function restoreReviewSelection(session) {
   selected.clear();
-  if (session.search && mode === "completed") {
+  if (session.returnPreview) {
+    page = session.returnPreview.page;
+    const previous = new Set(session.returnPreview.selected);
+    for (const doc of activeEntries()) if (previous.has(doc.number)) selected.add(doc.number);
+  } else if (session.search && mode === "completed") {
     $("query").value = searchQuery;
     const previous = new Set(preferences.selected ?? []);
     for (const doc of activeEntries()) if (previous.has(doc.number)) selected.add(doc.number);
