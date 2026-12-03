@@ -857,7 +857,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   appendSurface(box, end, chars.length);
   const evidence = unit.web_evidence;
   if (evidence && control.displayed === evidence.reading) {
-    footnotes.push({...evidence, anchor: box.lastElementChild, span: [unit.start, unit.end]});
+    footnotes.push({...evidence, anchor: box.lastElementChild, span: [unit.start, unit.end], repeatReading: evidence.reading});
   }
   return box;
 }
@@ -874,24 +874,41 @@ function renderReadingFootnotes(sentence, text, notes) {
       group.span[1] = note.span[1];
       group.anchor = note.anchor;
     }
+    group.repeatReading ??= note.repeatReading;
     group.explanations.add(note.note_ja);
     for (const source of note.sources ?? []) group.sources.set(source.url, source);
   }
   const lastMarker = new Map();
-  return groups.map((group, i) => {
-    const mark = "*" + (i + 1);
-    const id = "reading-source-" + sentence.number + "-" + (i + 1);
+  const repeated = new Map();
+  const footnotes = [];
+  for (const group of groups) {
+    const surface = chars.slice(...group.span).join("");
+    const key = group.repeatReading && JSON.stringify([
+      surface, group.repeatReading, [...group.explanations].sort(), [...group.sources.keys()].sort(),
+    ]);
+    let number = key && repeated.get(key);
+    if (!number) {
+      number = footnotes.length + 1;
+      if (key) repeated.set(key, number);
+      footnotes.push(renderReadingSource({
+        id: "reading-source-" + sentence.number + "-" + number,
+        mark: "*" + number,
+        note_ja: [...group.explanations].join(" "),
+        sources: [...group.sources.values()],
+      }));
+    }
+    const mark = "*" + number;
     const link = element("a", mark);
-    link.href = "#" + id;
-    link.setAttribute("aria-label", chars.slice(...group.span).join("") + "の読みの注釈 " + mark);
+    link.href = "#reading-source-" + sentence.number + "-" + number;
+    link.setAttribute("aria-label", surface + "の読みの注釈 " + mark);
     const superscript = element("sup", undefined, "reading-source-mark");
     superscript.append(link);
     const anchor = group.anchor?.closest("ruby") ?? group.anchor;
     if (anchor) (lastMarker.get(anchor) ?? anchor).after(superscript);
     else text.append(superscript);
     if (anchor) lastMarker.set(anchor, superscript);
-    return renderReadingSource({id, mark, note_ja: [...group.explanations].join(" "), sources: [...group.sources.values()]});
-  });
+  }
+  return footnotes;
 }
 
 function readingLinkURL(value) {
@@ -1652,7 +1669,8 @@ function renderDocument(doc) {
       const tentative = status === "boundary_review" && sentence.tentative_boundary;
       const qualifier = tentative?.source_recheck === "ok" ? "（原文の再確認では問題なし・暫定の区切り）" :
         tentative ? "（暫定の区切り）" : "";
-      row.append(element("p", notes[status] + qualifier, "sentence-note"));
+      const reason = status === "skip_source" && sentence.source_skip_note;
+      row.append(element("p", notes[status] + qualifier + (reason ? " — " + reason : ""), "sentence-note"));
     }
     if (sentence.units?.some(unit => unit.target && !unit.reading && unit.review.length)) {
       row.append(element("p", "要確認（読み未取得）", "sentence-note"));
