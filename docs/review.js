@@ -1403,11 +1403,17 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       checkbox.type = "checkbox";
       checkbox.setAttribute("aria-label", unit.surface + "の辞書登録");
       checkbox.checked = draft.register.some(matches);
+      const existing = element("small", "辞書に同じ読みあり");
+      const known = doc.split_readings?.[unit.surface];
       const validEntry = () => /^[ァ-ヺー]+$/u.test(unit.reading ?? "") && validReading(unit);
-      checkbox.disabled = !validEntry() && !checkbox.checked;
+      function updateRegistration() {
+        existing.hidden = !Array.isArray(known) || !known.includes(unit.reading);
+        checkbox.disabled = !validEntry() && !checkbox.checked;
+      }
+      updateRegistration();
       field.addEventListener("input", () => {
         unit.reading = katakana(field.value.trim()) || null;
-        checkbox.disabled = !validEntry() && !checkbox.checked;
+        updateRegistration();
         saveRange();
       });
       checkbox.addEventListener("change", () => {
@@ -1417,7 +1423,7 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       });
       label.append(field);
       registration.append(checkbox, document.createTextNode(" 辞書登録"));
-      item.append(label, registration);
+      item.append(label, registration, existing);
       rows.append(item);
     }
     box.append(markers, rows, element("small", "元の読み " + draft.reference.map(unit => unit.reading ?? "").join("")),
