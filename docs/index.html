@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=numeric-range-review">
-  <script type="module" src="review.js?v=3832b6d549b5"></script>
+  <link rel="stylesheet" href="style.css?v=1883aed1691e">
+  <script type="module" src="review.js?v=687ebbb82e9b"></script>
 </head>
 <body>
   <header class="masthead">
@@ -129,6 +129,10 @@
       </form>
     </dialog>
     <section id="reader" aria-label="本文" aria-busy="true"></section>
+    <div id="bottom-work-controls" class="submission toolbar" hidden>
+      <button id="submit-bottom" class="primary" type="button" disabled>イシューを準備</button>
+      <p id="bottom-session-notice" aria-hidden="true" hidden></p>
+    </div>
     <noscript>文書を表示するには JavaScript を有効にしてください。</noscript>
   </main>
   <footer class="wrap">

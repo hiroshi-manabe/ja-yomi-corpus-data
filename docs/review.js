@@ -184,8 +184,10 @@ function loadDoc(number) {
 }
 
 function notice(message = "") {
-  $("session-notice").textContent = message;
-  $("session-notice").hidden = !message;
+  for (const id of ["session-notice", "bottom-session-notice"]) {
+    $(id).textContent = message;
+    $(id).hidden = !message;
+  }
 }
 
 function savePreferences(values) {
@@ -281,10 +283,11 @@ function renderWorkControls() {
   const searchBlocked = searchScope.some(doc => reserved(doc.number));
   startSearch.disabled = !sessionStore?.writable || busy || searchBlocked;
   startSearch.title = searchBlocked ? "このページに別の作業で確保中の文書があります。" : "このページの文書で作業開始";
-  $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden = !activeSession;
+  $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden =
+    $("bottom-work-controls").hidden = !activeSession;
   for (const id of ["query", "submit-search", "reset-search"]) $(id).disabled = Boolean(activeSession);
-  $("submit").disabled = issuePreparing || !reviewLoaded || !canEdit() || !activeSession.docs.length ||
-    (mode === "completed" && !edits.size);
+  $("submit").disabled = $("submit-bottom").disabled = issuePreparing || !reviewLoaded || !canEdit() ||
+    !activeSession.docs.length || (mode === "completed" && !edits.size);
   const warning = (activeSession ?? currentPreparedIssue())?.replayWarning;
   $("replay-notice").hidden = !warning;
   $("replay-notice").textContent = warning ? "文書が更新されています。" +
@@ -701,6 +704,8 @@ function readingChoice(doc, sentence, unit, indexAt) {
   const cleared = existing?.op === "clear";
   const displayed = cleared ? null : existing ? existing.reading : unit.reading;
   const choices = unit.choices.map(choice => choice.reading);
+  const start = choices.indexOf(unit.reading);
+  if (start > 0) choices.push(...choices.splice(0, start));
   const optional = choices.includes(null);
   function change(reading, clear = false) {
     if (priorKey !== key) edits.delete(priorKey);
@@ -2029,8 +2034,9 @@ async function reopenPreparedIssue(id, {retry = false} = {}) {
   } catch (error) { notice(error.message); }
 }
 
-async function prepareIssue() {
+async function prepareIssue(event) {
   if (issuePreparing || !reviewLoaded || !canEdit()) return;
+  const fromBottom = event.currentTarget.id === "submit-bottom";
   let session = activeSession;
   issuePreparing = true;
   notice();
@@ -2137,6 +2143,7 @@ async function prepareIssue() {
     restoreReviewSelection(session);
     draw();
     showPreparedIssue(prepared, true);
+    if (fromBottom) $("payload-box").scrollIntoView({block: "start"});
   } catch (error) {
     notice(error.message);
   } finally {
@@ -2425,7 +2432,7 @@ function configure() {
     const choice = event.target.returnValue;
     if (choice === "pause" && leaveWork("paused") || choice === "discard" && leaveWork("discarded")) action?.();
   });
-  $("submit").addEventListener("click", prepareIssue);
+  for (const id of ["submit", "submit-bottom"]) $(id).addEventListener("click", prepareIssue);
   $("copy-payload").addEventListener("click", copyIssueText);
   $("issue-link").addEventListener("click", () => {
     const session = currentPreparedIssue();
