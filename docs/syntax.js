@@ -1,6 +1,6 @@
 const kana = /^[ァ-ヺー]+$/u;
 const anchor = /[ァ-ヺー]/gu;
-const bearing = /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}]/u;
+const bearing = /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏]/u;
 
 export const katakana = value => value.normalize("NFKC").replace(/[ぁ-ゖ]/gu,
   character => String.fromCodePoint(character.codePointAt(0) + 0x60));
@@ -55,7 +55,12 @@ function anchorsMatch(visible, pronounced) {
   return false;
 }
 
+const optionalReading = /^(?:[wｗ]+|(?:[〇○◯零一二三四五六七八九壱弐参壹貳參][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]*){2,})$/u;
+
+export const allowsNoReading = surface => optionalReading.test(surface);
+
 export function validReading(unit) {
+  if (allowsNoReading(unit.surface)) return !unit.reading || kana.test(unit.reading);
   if (!unit.reading) return !bearing.test(unit.surface);
   const written = katakana(unit.surface.replace(/[〜～ーｰ]+/gu, "ー"));
   const letters = [...written];

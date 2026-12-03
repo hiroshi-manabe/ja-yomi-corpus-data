@@ -1,8 +1,8 @@
-import {allocateRangeReadings, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=live-search";
-import {canExtendReviewRange, candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
-  isAnnotationEdit, isKanaReviewUnit,
+import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=optional-reading";
+import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
+  isAnnotationEdit, isReviewRangeEdit, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=kana-range-review";
+  submissionReservation} from "./review-sessions.js?v=direct-review-marks";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -21,8 +21,22 @@ const readingConventions = new Map([
   ["抜糸", "一般には「ばっし」。歯科では「抜歯」と区別して「ばついと」と読むことがある。"],
   ["化生", "仏教では「けしょう」、病理学では「かせい」。"],
   ["開眼", "仏像や位牌の供養では「かいげん」、視力を得る意味では「かいがん」。"],
+  ["母子", "「ぼし」「ははこ」とも読む。「おやこ」と読む例もある。"],
+  ["父子", "通常は「ふし」。文章によっては「おやこ」とも読む。"],
+  ["供花", "葬儀では通常「きょうか」。仏前に供える花は「くげ」とも読む。"],
+  ["御影堂", "寺院によって読みが異なる。西本願寺は「ごえいどう」、知恩院は「みえいどう」。"],
+  ["血脈", "仏教で教えや戒を受け継ぐ系譜やその証書は「けちみゃく」。"],
+  ["生花", "池坊のいけばなの様式名は「しょうか」。"],
+  ["雲母摺", "浮世絵などの摺りの技法は「きらずり」。"],
+  ["注ぐ", "酒や茶を器に入れるときは「つぐ」「そそぐ」とも読む。「川が海に注ぐ」「力を注ぐ」「視線を注ぐ」は「そそぐ」。"],
 ]);
-const readingConventionPattern = new RegExp([...readingConventions.keys()].join("|"), "gu");
+const readingConventionForms = {
+  母子: "母子(?!家庭|健康手帳)",
+  父子: "父子(?!家庭|相伝)",
+  注ぐ: "(?<pour>(?<!降り|ふり)注(?:[がぎぐげ]|ごう|い[だで]))",
+};
+const readingConventionPattern = new RegExp([...readingConventions.keys()]
+  .map(word => readingConventionForms[word] ?? word).join("|"), "gu");
 const voiceGroups = "カガ キギ クグ ケゲ コゴ サザ シジ スズ セゼ ソゾ タダ チヂ ツヅ テデ トド ハバパ ヒビピ フブプ ヘベペ ホボポ".split(" ");
 const escapedKey = "ja-yomi-review-v1";
 const previewKey = escapedKey + "-preview:" + new URL("./", import.meta.url).pathname;
@@ -83,10 +97,14 @@ function groupText(text, originalOffset, highlightedSpaces) {
 }
 
 function readingConventionMatches(text) {
-  return Array.from(text.matchAll(readingConventionPattern), match => {
+  const points = [];
+  for (const match of text.matchAll(readingConventionPattern)) {
+    const word = match.groups.pour ? "注ぐ" : match[0];
+    if (word === "生花" && !/池坊/u.test(text) && !/^生花(?:正風体|新風体)/u.test(text.slice(match.index))) continue;
     const start = [...text.slice(0, match.index)].length;
-    return {word: match[0], start, end: start + [...match[0]].length};
-  });
+    points.push({word, start, end: start + [...match[0]].length});
+  }
+  return points;
 }
 
 function renderSourceText(text, start, sentence) {
@@ -589,7 +607,7 @@ function dictionaryBadge(entry, text, editing) {
   return badge;
 }
 
-function votedDictionaryBadge(entry, editing, prefix) {
+function votedDictionaryBadge(entry, editing) {
   const key = candidateKey(entry);
   const vote = selectedDictionaryVotes.get(key);
   const decision = activeSession?.dictionaryDecisions?.[key] ?? vote;
@@ -598,7 +616,7 @@ function votedDictionaryBadge(entry, editing, prefix) {
   const proposal = decision ? decision.proposal : entry.decision.proposal;
   const surface = proposal?.lemma ?? entry.surface;
   const reading = proposal?.reading ?? entry.reading;
-  const text = prefix + surface + "（" + hiragana(reading) + "）";
+  const text = "辞書候補 · " + surface + "（" + hiragana(reading) + "）";
   const toggle = editing && mode === "in-progress" && vote;
   const badge = toggle ? button(text, () => {
     if (!canEdit()) return;
@@ -657,26 +675,16 @@ function dictionaryNotes(entries, editing) {
   if (!candidates.size && !registrations.size) return null;
 
   const notes = element("ul", undefined, "dictionary-notes");
-  const grouped = candidates.size > 1;
-  const controls = element("ul", undefined, "dictionary-candidates");
   for (const entry of candidates.values()) {
-    const prefix = grouped ? "" : "辞書候補 · ";
     const item = element("li", undefined, "dictionary-candidate");
     if (entry.kind === "candidate") {
-      item.append(...votedDictionaryBadge(entry, editing, prefix));
+      item.append(...votedDictionaryBadge(entry, editing));
     } else {
       item.classList.add("dictionary-proposed");
       const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
-      item.append(dictionaryBadge(entry, prefix + term + "（" + entry.reading + "）", editing));
+      item.append(dictionaryBadge(entry, "辞書候補 · " + term + "（" + entry.reading + "）", editing));
     }
-    (grouped ? controls : notes).append(item);
-  }
-  if (grouped) {
-    const group = element("li", undefined, "dictionary-candidate");
-    const disclosure = element("details");
-    disclosure.append(element("summary", "辞書候補（" + candidates.size + "件）", "dictionary-vote-label"), controls);
-    group.append(disclosure);
-    notes.append(group);
+    notes.append(item);
   }
   for (const entry of registrations.values()) {
     const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
@@ -685,48 +693,44 @@ function dictionaryNotes(entries, editing) {
   return notes;
 }
 
-function resetReviewExtensions(doc, sentence, unit) {
-  for (const [key, op] of edits) {
-    if (op.doc !== doc.number || op.sentence !== sentence.number || !["clear", "mark_kana"].includes(op.op) ||
-        !op.include || unit.start >= op.include[1] || unit.end <= op.include[0]) continue;
-    const {include, ...base} = op;
-    storeEdit(key, base);
-  }
-}
-
 function readingChoice(doc, sentence, unit, indexAt) {
   const base = doc.number + ":" + sentence.number + ":" + unit.start;
   const key = base + (unit.layout ? ":" + JSON.stringify(unit.layout) : "");
   const priorKey = unit.layout?.choice === null ? base : key;
   const existing = edits.get(key) ?? edits.get(priorKey);
-  const displayed = existing?.op === "clear" ? null : existing?.reading ?? unit.reading;
+  const cleared = existing?.op === "clear";
+  const displayed = cleared ? null : existing ? existing.reading : unit.reading;
   const choices = unit.choices.map(choice => choice.reading);
-  function change(reading) {
+  const optional = choices.includes(null);
+  function change(reading, clear = false) {
     if (priorKey !== key) edits.delete(priorKey);
-    if (reading !== null && existing?.op === "clear") resetReviewExtensions(doc, sentence, unit);
-    if (reading !== null && reading === unit.reading) record(key, null);
-    else record(key, {op: reading === null ? "clear" : "reading", doc: doc.number, sentence: sentence.number,
+    if (!clear && reading === unit.reading && (reading !== null || !unit.review.length)) record(key, null);
+    else record(key, {op: clear ? "clear" : "reading", doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, reading,
       ...(unit.layout ? {layout: unit.layout} : {})});
     draw(key + ":" + indexAt);
   }
-  return {key, displayed, choices, clear: () => change(null), next: () => {
-    if (choices.length) {
-      const current = choices.indexOf(displayed);
-      change(current + 1 >= choices.length ? null : choices[current + 1]);
-    } else if (existing?.op === "clear") {
+  return {key, displayed, choices, cleared, clear: () => change(null, true), next: () => {
+    if (optional) {
+      const current = cleared ? -1 : choices.indexOf(displayed);
+      change(choices[(current + 1) % choices.length]);
+    } else if (choices.length) {
+      const next = choices[choices.indexOf(displayed) + 1];
+      if (next === undefined) change(null, true);
+      else change(next);
+    } else if (cleared) {
       if (priorKey !== key) edits.delete(priorKey);
       record(key, null);
       draw(key + ":" + indexAt);
-    } else change(null);
+    } else change(null, true);
   }};
 }
 
-function bindKanaMark(box, doc, sentence, unit) {
+function bindReviewMark(box, doc, sentence, unit, action) {
   const layoutKey = unit.layout ? ":" + JSON.stringify(unit.layout) : "";
-  const key = doc.number + ":" + sentence.number + ":" + unit.start + ":kana-review" + layoutKey;
+  const key = doc.number + ":" + sentence.number + ":" + unit.start + (action === "mark_kana" ? ":kana-review" : ":number-review") + layoutKey;
   const marked = edits.has(key);
-  box.classList.add("kana-review-control");
+  box.classList.add("review-mark-control");
   box.classList.toggle("cleared", marked);
   box.setAttribute("role", "button");
   box.setAttribute("aria-pressed", String(marked));
@@ -735,9 +739,8 @@ function bindKanaMark(box, doc, sentence, unit) {
   box.tabIndex = 0;
   const toggle = event => {
     if (event.target.closest("button") || !canEdit()) return;
-    if (marked) resetReviewExtensions(doc, sentence, unit);
     record(key, marked ? null : {
-      op: "mark_kana", doc: doc.number, sentence: sentence.number,
+      op: action, doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, ...(unit.layout ? {layout: unit.layout} : {})
     });
     draw(key);
@@ -799,18 +802,27 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     box.title = reasons.join(" / ") + " · " + unit.start + "–" + unit.end;
   }
   if (unit.review.length) box.classList.add("reading-review");
+  const missingReading = unit.target && !unit.reading && unit.review.length > 0;
+  if (missingReading) box.title = [box.title, "要確認（読み未取得）"].filter(Boolean).join(" · ");
   if (!unit.target) {
     appendSurface(box, 0, chars.length);
-    if (editing && doc.state === "bulk" && isKanaReviewUnit(unit)) bindKanaMark(box, doc, sentence, unit);
+    const mark = reviewMarkOperation(unit);
+    if (editing && doc.state === "bulk" && mark) bindReviewMark(box, doc, sentence, unit, mark);
     return box;
   }
   const control = editing ? readingChoice(doc, sentence, unit, 0) : {
     displayed: unit.reading, choices: unit.choices.map(choice => choice.reading),
   };
+  const omitted = control.displayed === null && !control.cleared && control.choices.includes(null) &&
+    (!missingReading || (editing && edits.get(control.key)?.op === "reading"));
+  if (omitted && !editing) {
+    appendSurface(box, 0, chars.length);
+    return box;
+  }
   const current = unit.choices.find(choice => choice.reading === control.displayed);
   const bases = current?.ruby?.length ? current.ruby : control.displayed === unit.reading ? unit.ruby : [];
   const pieces = bases.length ? bases : [[0, chars.length, control.displayed]];
-  const pair = control.choices.some(kana => kana !== control.displayed && control.displayed &&
+  const pair = !unit.rendaku_separate && control.choices.some(kana => kana && kana !== control.displayed && control.displayed &&
     kana.slice(1) === control.displayed.slice(1) &&
     voiceGroups.some(group => group.includes(kana[0]) && group.includes(control.displayed[0])));
   let end = 0;
@@ -820,7 +832,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     appendSurface(ruby, start, stop);
     const rt = element("rt");
     if (reading && pair && start === 0) rt.append(element("span", hiragana(reading[0]), "voicing"), hiragana(reading.slice(1)));
-    else rt.textContent = reading ? hiragana(reading) : "―";
+    else rt.textContent = reading ? hiragana(reading) : omitted ? "∅" : "―";
     ruby.append(rt);
     if (!editing) {
       box.append(ruby);
@@ -833,10 +845,11 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     trigger.dataset.focus = control.key + ":" + i;
     const position = 1 + control.choices.indexOf(control.displayed);
     const description = chars.slice(start, stop).join("") + "・" +
-      (control.displayed ? hiragana(control.displayed) + " " + position + "/" + control.choices.length : "読みなし");
+      (control.displayed ? hiragana(control.displayed) + " " + position + "/" + control.choices.length :
+        control.cleared ? "詳細処理に送る" : omitted ? "読みなし" : "読み未取得");
     trigger.title = description + (box.title ? " · " + box.title : "") + " · クリックで変更、長押しで消去";
     trigger.setAttribute("aria-label", trigger.title);
-    if (edits.has(control.key)) ruby.classList.add(control.displayed ? "edited" : "cleared");
+    if (edits.has(control.key)) ruby.classList.add(control.cleared ? "cleared" : "edited");
     bindRuby(ruby, readingChoice(doc, sentence, unit, i));
     box.append(ruby);
     end = stop;
@@ -881,17 +894,54 @@ function renderReadingFootnotes(sentence, text, notes) {
   });
 }
 
+function readingLinkURL(value) {
+  if (!/^https?:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+
+function readingSourceLink(label, url, title = "") {
+  const link = element("a", label);
+  link.href = url;
+  if (title) link.title = title;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+const markdownReadingLink = /(?<![!\\])\[([^\]\r\n]+)\]\((?:<([^<>\s\\]+)>|((?:[^\s()<>\\]|\([^\s()<>\\]*\))+))(?:[ \t]+"([^"\r\n]*)")?\)/gu;
+
+function appendReadingNote(line, note, linkedURLs = new Set()) {
+  let cursor = 0;
+  for (const match of note.matchAll(markdownReadingLink)) {
+    const [, label, bracketed, destination, title] = match;
+    const url = readingLinkURL(bracketed ?? destination);
+    if (!url) continue;
+    line.append(note.slice(cursor, match.index));
+    line.append(linkedURLs.has(url) ? label : readingSourceLink(label, url, title));
+    linkedURLs.add(url);
+    cursor = match.index + match[0].length;
+  }
+  line.append(note.slice(cursor));
+}
+
 function renderReadingSource(note) {
-  const line = element("p", note.mark + " " + note.note_ja, "sentence-note reading-source");
+  const line = element("p", note.mark + " ", "sentence-note reading-source");
   line.id = note.id;
-  for (const [i, source] of note.sources.entries()) {
-    if (!/^https?:\/\//i.test(source.url)) continue;
-    const link = element("a", note.sources.length === 1 ? "出典" : "出典" + (i + 1));
-    link.href = source.url;
-    link.title = source.title;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    line.append(" ", link);
+  const sources = new Map();
+  for (const source of note.sources) {
+    const url = readingLinkURL(source.url);
+    if (url && !sources.has(url)) sources.set(url, source.title);
+  }
+  appendReadingNote(line, note.note_ja, new Set(sources.keys()));
+  let i = 0;
+  for (const [url, title] of sources) {
+    const label = sources.size === 1 ? "出典" : "出典" + ++i;
+    line.append(" ", readingSourceLink(label, url, title));
   }
   return line;
 }
@@ -1033,7 +1083,7 @@ function renderBoundaryReadings(doc, sentence, editing, footnotes) {
       const shift = right.start - left.start;
       fragment.append(renderUnit(doc, sentence, {
         ...left, end: right.end, surface: left.surface + right.surface, reading: first?.reading ?? null,
-        ruby: first?.ruby ?? [], target: left.target || right.target, choices, web_evidence: null,
+        ruby: first?.ruby ?? [], target: left.target || right.target, choices, web_evidence: null, rendaku_separate: false,
         layout: {rule, join: true},
         changes: [...new Set([...left.changes, ...right.changes, "Boundary correction"])],
         review: [...left.review, ...right.review]
@@ -1085,7 +1135,7 @@ function renderDictionaryBoundaries(doc, sentence, editing, footnotes) {
       markers.push({cut: right.start - unit.start, node: marker(right.start)});
       cuts.push(right.start);
       unit = {...unit, end: right.end, surface: unit.surface + right.surface, reading: first?.reading ?? null,
-        ruby: first?.ruby ?? [], target: unit.target || right.target, choices, web_evidence: null,
+        ruby: first?.ruby ?? [], target: unit.target || right.target, choices, web_evidence: null, rendaku_separate: false,
         changes: [...new Set([...unit.changes, ...right.changes, "Boundary correction"])],
         review: [...unit.review, ...right.review]};
     }
@@ -1149,51 +1199,27 @@ function restoredSentence(sentence) {
 }
 
 function bulkClearedRanges(doc, sentence, units) {
-  const key = doc.number + ":" + sentence.number + ":";
-  const bySpan = new Map(units.map((u, i) => [u.start + ":" + u.end, i]));
-  const groups = [];
-  for (const [editKey, op] of edits) {
-    if (!editKey.startsWith(key) || !["clear", "mark_kana"].includes(op.op)) continue;
-    const i = bySpan.get(op.span.join(":"));
-    if (i === undefined || (op.layout && JSON.stringify(units[i].layout) !== JSON.stringify(op.layout))) continue;
-    if (!op.layout && units[i].layout?.choice != null) continue;
-    const [lo, hi] = op.include ?? op.span;
-    const first = units.findIndex(u => u.start === lo), last = units.findIndex(u => u.end === hi);
-    groups.push({first: first < 0 ? i : first, last: last < 0 ? i : last, members: [{editKey, op, i}]});
+  const prefix = doc.number + ":" + sentence.number + ":";
+  const bySpan = new Map(units.map(unit => [[unit.start, unit.end].join(":"), unit]));
+  const marked = new Set();
+  for (const [key, op] of edits) {
+    if (!key.startsWith(prefix) || !isReviewRangeEdit(op.op)) continue;
+    const unit = bySpan.get(op.span.join(":"));
+    if (!unit || (op.layout && JSON.stringify(unit.layout) !== JSON.stringify(op.layout))) continue;
+    if (!op.layout && unit.layout?.choice != null) continue;
+    marked.add(unit);
   }
-  const merged = [];
-  for (const group of groups.sort((a, b) => a.first - b.first)) {
-    const last = merged.at(-1);
-    if (last && group.first <= last.last + 1) {
-      last.last = Math.max(last.last, group.last);
-      last.members.push(...group.members);
-    } else merged.push(group);
+  const ranges = [];
+  for (const unit of units) {
+    if (!marked.has(unit)) continue;
+    const last = ranges.at(-1);
+    if (last?.end === unit.start) last.end = unit.end;
+    else ranges.push({start: unit.start, end: unit.end});
   }
   const box = element("div", undefined, "range-actions");
-  for (const group of merged) {
-    const {first, last, members} = group;
-    const line = element("div", undefined, "actions");
-    line.append(element("span", "詳細処理の範囲 " + surfaceText(units.slice(first, last + 1))));
-    const setBounds = (left, right) => {
-      for (const {editKey, op} of members) {
-        storeEdit(editKey, {...op, include: [units[left].start, units[right].end]});
-      }
-      rememberWork();
-      draw();
-    };
-    if (canExtendReviewRange(units[first-1])) line.append(button("← かなを足す", () => setBounds(first-1, last)));
-    if (canExtendReviewRange(units[last+1])) line.append(button("かなを足す →", () => setBounds(first, last+1)));
-    if (members.some(({op}) => op.include)) {
-      line.append(button("追加を取り消す", () => {
-        for (const {editKey, op} of members) {
-          const {include, ...clear} = op;
-          storeEdit(editKey, clear);
-        }
-        rememberWork();
-        draw();
-      }));
-    }
-    box.append(line);
+  const source = [...sentence.text];
+  for (const {start, end} of ranges) {
+    box.append(element("div", "詳細処理の範囲 " + source.slice(start, end).join("")));
   }
   return box;
 }
@@ -1348,6 +1374,7 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       const label = element("label", unit.surface + " ");
       const field = element("input");
       field.value = unit.reading ?? "";
+      if (allowsNoReading(unit.surface)) field.placeholder = "読みなし";
       field.setAttribute("aria-label", unit.surface + " の読み");
       const registration = element("label");
       const checkbox = element("input");
@@ -1393,7 +1420,7 @@ function resolvesRequiredBoundary(op, required) {
 
 function openSentenceEditor(doc, sentence, text, key) {
   if (editors.has(key)) return;
-  if (sentenceAnnotationEdits(doc, sentence).some(([, op]) => op.op === "clear" || op.op === "mark_kana")) {
+  if (sentenceAnnotationEdits(doc, sentence).some(([, op]) => isReviewRangeEdit(op.op))) {
     notice("読みの取り消しや詳細処理の指定を解除してから編集してください。");
     return;
   }
@@ -1627,6 +1654,9 @@ function renderDocument(doc) {
         tentative ? "（暫定の区切り）" : "";
       row.append(element("p", notes[status] + qualifier, "sentence-note"));
     }
+    if (sentence.units?.some(unit => unit.target && !unit.reading && unit.review.length)) {
+      row.append(element("p", "要確認（読み未取得）", "sentence-note"));
+    }
     for (const {word, start, end, anchor} of sentence.readingPoints) {
       footnotes.push({span: [start, end], anchor, note_ja: `${word}：${readingConventions.get(word)}`});
     }
@@ -1657,8 +1687,12 @@ function renderDocument(doc) {
         if (!detailedSearch.has(item)) {
           if (item.sources?.length) row.append(renderReadingSource({...item, mark: span,
             id: "detail-source-" + sentence.number + "-" + i}));
-          else row.append(element("p", (span ? span + " · " : "") + item.note_ja +
-            (item.web_search ? "（ウェブ検索あり）" : ""), "sentence-note"));
+          else {
+            const line = element("p", span ? span + " · " : "", "sentence-note");
+            appendReadingNote(line, item.note_ja);
+            if (item.web_search) line.append("（ウェブ検索あり）");
+            row.append(line);
+          }
         }
         if (annotationEditing && item.span) rangeEditors.append(detailRangeEditor(doc, sentence, item.span, refreshRevert));
       }
@@ -2048,7 +2082,7 @@ async function prepareIssue() {
         const active = layout.rule ? Boolean(activeSession.boundaryJoins?.includes(layout.rule)) === layout.join :
           layout.dictionary ? layout.dictionary.every(selectedJoin) && !op.span.some(selectedJoin) : choice === layout.choice;
         if (active) layoutReadings.push(op);
-      } else if (!(["reading", "clear", "mark_kana"].includes(op.op) && (edits.has(scope + ":" + op.span[0] + ":split") ||
+      } else if (!((op.op === "reading" || isReviewRangeEdit(op.op)) && (edits.has(scope + ":" + op.span[0] + ":split") ||
           op.span.some(cut => edits.has(dictionaryJoinKey(scope, cut)))))) {
         operations.push(op);
       }

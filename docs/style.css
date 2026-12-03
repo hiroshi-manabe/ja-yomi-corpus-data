@@ -143,8 +143,8 @@ rt { font-size: .49em; user-select: none; }
 .reading-review { text-decoration: underline dotted; text-underline-offset: .17em; }
 .edited { background: var(--accent-soft); }
 .cleared { border-bottom: 2px dashed var(--focus); }
-.kana-review-control { cursor: pointer; }
-.kana-review-control:hover { background: var(--accent-soft); }
+.review-mark-control { cursor: pointer; }
+.review-mark-control:hover { background: var(--accent-soft); }
 .sentence.skipped:not(.search-hit) { background: var(--skip-sheet); }
 .skipped .text { color: #6d756c; }
 .skipped .id, .skipped .sentence-note { color: var(--skip-ink); }
@@ -175,7 +175,7 @@ rt { font-size: .49em; user-select: none; }
   min-height: 28px; padding: 1px 4px; font: 650 .65em/1 system-ui, var(--gothic);
   margin-inline: 2px; vertical-align: .12em;
 }
-.dictionary-notes { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 2px 45px; padding: 0; list-style: none; }
+.dictionary-notes { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin: 4px 0 2px 45px; padding: 0; list-style: none; }
 .dictionary-notes li { padding: 1px 6px; border-radius: 4px; background: #eeeee6; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
 .dictionary-notes .dictionary-proposed { background: #f8ebd5; color: #654822; }
 .dictionary-proposed:has(.dictionary-toggle) { padding: 0; background: none; }
@@ -191,11 +191,8 @@ rt { font-size: .49em; user-select: none; }
 .dictionary-notes .dictionary-candidate { padding: 0; background: none; }
 .dictionary-vote-label { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #f8ebd5; }
 .dictionary-vote-label.cancelled { text-decoration: line-through; background: #eeeee6; }
-.dictionary-candidate > details > summary { display: list-item; list-style-position: inside; cursor: pointer; }
-.dictionary-candidates { list-style: none; padding: 4px 0 0 12px; }
-.dictionary-candidates > li + li { margin-top: 3px; }
 .dictionary-info { display: inline; margin-inline-start: .45em; }
-.dictionary-info summary { display: inline; list-style: none; }
+.dictionary-info summary { display: inline; list-style: none; cursor: pointer; }
 .dictionary-info summary::-webkit-details-marker { display: none; }
 .dictionary-info ul { list-style: none; padding: 4px 0; margin: 0; }
 .dictionary-info ul li + li { margin-top: 3px; }
