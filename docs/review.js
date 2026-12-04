@@ -662,7 +662,7 @@ function votedDictionaryBadge(entry, editing) {
 }
 
 function dictionaryNotes(entries, editing) {
-  const candidates = new Map(), registrations = new Map();
+  const candidates = new Map(), registrations = new Map(), matches = new Map();
   for (const entry of entries ?? []) {
     if (entry.kind === "candidate" || entry.kind === "proposed") {
       const key = entry.kind === "candidate" ? candidateKey(entry) : dictionaryKey(entry);
@@ -673,9 +673,11 @@ function dictionaryNotes(entries, editing) {
           item.surface === entry.surface && item.reading === entry.reading &&
           item.events?.some(event => event.action === "registered" || event.action === "rejected")))) {
       registrations.set(JSON.stringify([entry.surface, entry.reading]), entry);
+    } else if (entry.kind === "boundary_match") {
+      matches.set(JSON.stringify([entry.surface, entry.reading]), entry);
     }
   }
-  if (!candidates.size && !registrations.size) return null;
+  if (!candidates.size && !registrations.size && !matches.size) return null;
 
   const notes = element("ul", undefined, "dictionary-notes");
   for (const entry of candidates.values()) {
@@ -692,6 +694,10 @@ function dictionaryNotes(entries, editing) {
   for (const entry of registrations.values()) {
     const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
     notes.append(element("li", "辞書登録済み · " + term + "（" + entry.reading + "）", "dictionary-registered"));
+  }
+  for (const entry of matches.values()) {
+    notes.append(element("li", "区切り修正で辞書に一致 · " + entry.surface + "（" + entry.reading + "）",
+      "dictionary-boundary-match"));
   }
   return notes;
 }
