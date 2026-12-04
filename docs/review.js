@@ -824,6 +824,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const control = editing ? readingChoice(doc, sentence, unit, 0) : {
     displayed: unit.reading, choices: unit.choices.map(choice => choice.reading),
   };
+  box.displayedReading = control.displayed;
   const omitted = control.displayed === null && !control.cleared && control.choices.includes(null) &&
     (!missingReading || (editing && edits.get(control.key)?.op === "reading"));
   if (omitted && !editing) {
@@ -920,6 +921,22 @@ function renderReadingFootnotes(sentence, text, notes) {
     if (anchor) lastMarker.set(anchor, superscript);
   }
   return footnotes;
+}
+
+function knownNameFootnotes(sentence, text) {
+  if (!sentence.known_names?.length) return [];
+  const units = new Map([...text.querySelectorAll(".unit")].map(box => [box.reviewUnit?.start, box]));
+  return sentence.known_names.flatMap(({span, parts}) => {
+    const boxes = parts.map(([start, end, reading]) => {
+      const box = units.get(start);
+      if (box?.reviewUnit?.end === end &&
+          (box.reviewUnit.target ? box.displayedReading : box.reviewUnit.reading) === reading) return box;
+    });
+    return boxes.every(Boolean) ? [{
+      span, anchor: boxes.at(-1), repeatReading: parts.map(part => part[2]).join(""),
+      note_ja: "著名人判定（検索なし）",
+    }] : [];
+  });
 }
 
 function readingLinkURL(value) {
@@ -1699,7 +1716,7 @@ function renderDocument(doc) {
     for (const item of detailedSearch) {
       footnotes.push({...item, anchor: detailSearchAnchors.get(item.span[1])});
     }
-    row.append(...renderReadingFootnotes(sentence, text, footnotes));
+    row.append(...renderReadingFootnotes(sentence, text, footnotes.concat(knownNameFootnotes(sentence, text))));
     if (dictionary) row.append(dictionary);
     if (detail) {
       const scope = doc.number + ":" + sentence.number;
