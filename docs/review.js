@@ -2,7 +2,7 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   isAnnotationEdit, isReviewRangeEdit, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=direct-review-marks";
+  submissionReservation} from "./review-sessions.js?v=ff2b81251316";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -47,6 +47,7 @@ let searchPage = 0, searchVersion = 0, searchTimer, composingQuery = false;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
 let renderedDocuments = new Map();
 const showAllDocuments = new Set();
+const showFullDetailDocuments = new Set();
 const showFullSearchDocuments = new Set();
 let sessionStore, sessions = [], activeSession, preparedId, pendingNavigation, positionTimer, reviewLoaded = false;
 let selectedDictionaryVotes = new Map();
@@ -1589,11 +1590,13 @@ function renderDocument(doc) {
   const heading = element("div", undefined, "document-heading");
   const frozen = activeSession?.search?.matches[doc.number];
   const hits = frozen ? new Set(frozen) : showSearch?.get(doc.number);
-  const expanded = hits ? showFullSearchDocuments : showAllDocuments;
+  const expanded = detail ? showFullDetailDocuments : hits ? showFullSearchDocuments : showAllDocuments;
   const showingAll = expanded.has(doc.number);
-  const viewLabel = all => hits ? (all ? "検索結果のみ" : "全文") : (all ? "グローバル設定" : "全部表示");
+  const viewLabel = all => detail ? (all ? "修正対象" : "全部表示") :
+    hits ? (all ? "検索結果のみ" : "全文") : (all ? "グローバル設定" : "全部表示");
   function applyView(all) {
-    if (hits) section.classList.toggle("search-results-only", !all);
+    if (detail) section.classList.toggle("show-all", all);
+    else if (hits) section.classList.toggle("search-results-only", !all);
     else section.classList.toggle("show-all", all);
   }
   const view = button(viewLabel(showingAll), () => {
@@ -1613,6 +1616,7 @@ function renderDocument(doc) {
     }
   }, "文書の表示範囲を切り替え");
   view.className = "document-view-toggle";
+  if (detail) section.classList.add("detail-document");
   if (hits) section.classList.add("search-result");
   applyView(showingAll);
   heading.append(title, view);
@@ -1629,9 +1633,12 @@ function renderDocument(doc) {
   const documentAction = editing ? edits.get(doc.number + ":0:scope")?.op : undefined;
   const documentSkipped = documentAction === "skip" || (doc.skipped && documentAction !== "unskip");
   for (const original of doc.sentences) {
+    const detailTarget = detail && Boolean(original.detail?.length);
+    const readOnlyContext = detail && !detailTarget;
+    const rowEditing = editing && !readOnlyContext;
     const skipped = original.status.startsWith("skip_");
     const saved = skipped ? original.restorable : null;
-    const sentenceAction = editing ? edits.get(doc.number + ":" + original.number + ":scope")?.op : undefined;
+    const sentenceAction = rowEditing ? edits.get(doc.number + ":" + original.number + ":scope")?.op : undefined;
     const restoring = skipped && sentenceAction === "unskip";
     const displayed = restoring ? restoredSentence(original) :
       saved ? {...original, ...saved, status: original.status} : original;
@@ -1645,26 +1652,29 @@ function renderDocument(doc) {
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
-    const annotationEditing = editing && !sentence.status.startsWith("skip_");
+    const annotationEditing = rowEditing && !sentence.status.startsWith("skip_");
     const editKey = doc.number + ":" + sentence.number + ":line";
-    const editingText = editors.has(editKey);
-    const replacedText = Boolean(edits.get(editKey)?.units);
+    const editingText = rowEditing && editors.has(editKey);
+    const replacedText = rowEditing && Boolean(edits.get(editKey)?.units);
     const splitSuggestions = sentence.units?.some(unit => readingSplits(unit, doc.state).length);
     const dictionaryJoins = doc.state === "bulk" && sentence.dictionary_joins?.length;
     if (sentence.status === "excluded") {
-      if (!detail) section.append(sentence.pre_screened
+      const placeholder = sentence.pre_screened
         ? screenedPlaceholder(displayNumber(doc.number), sentence.number)
-        : element("p", "この位置の文は除外されました。", "excluded-placeholder"));
+        : element("p", "この位置の文は除外されました。", "excluded-placeholder");
+      if (readOnlyContext) placeholder.classList.add("detail-context");
+      section.append(placeholder);
       continue;
     }
-    if (detail && !sentence.detail?.length) continue;
-    const dictionary = dictionaryNotes(sentence.dictionary, annotationEditing);
+    const dictionary = dictionaryNotes(detail ? sentence.dictionary?.filter(entry =>
+      entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary, annotationEditing);
     const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || sentence.readingPoints.length ||
       sentence.highlightedSpaces.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
+    if (readOnlyContext) row.classList.add("detail-context");
     row.id = "sentence-" + sentence.number;
     if (hits?.has(sentence.number)) row.classList.add("search-hit");
     if (documentSkipped || sentenceAction === "skip" || sentence.status.startsWith("skip_")) row.classList.add("skipped");
@@ -1674,7 +1684,7 @@ function renderDocument(doc) {
     label.href = "#sentence-" + sentence.number;
     const text = element("p", undefined, "text");
     if (tentative && (sentence.units || completed)) text.classList.add("boundary-guide");
-    const actions = editing ? scopeActions(doc, original) : null;
+    const actions = rowEditing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
     if (annotationEditing && !detail && (doc.state === "completed" || sentence.status === "boundary_review")) {
       const editor = button("⚒", () => openSentenceEditor(doc, sentence, text, editKey), "区切りと読みを編集");
@@ -1718,7 +1728,7 @@ function renderDocument(doc) {
     }
     row.append(...renderReadingFootnotes(sentence, text, footnotes.concat(knownNameFootnotes(sentence, text))));
     if (dictionary) row.append(dictionary);
-    if (detail) {
+    if (detailTarget) {
       const scope = doc.number + ":" + sentence.number;
       const commenting = Boolean(edits.get(scope + ":review-comment")?.comment);
       const rangeEditors = element("fieldset", undefined, "detail-editors");
@@ -1755,7 +1765,7 @@ function renderDocument(doc) {
         rangeEditors.append(revert);
         row.append(detailComment(doc, sentence));
       }
-    } else if (annotationEditing && !completed) {
+    } else if (!detail && annotationEditing && !completed) {
       const ranges = bulkClearedRanges(doc, sentence,
         [...text.querySelectorAll(".unit")].map(node => node.reviewUnit).filter(Boolean));
       if (ranges.childElementCount) row.append(ranges);
@@ -1802,8 +1812,8 @@ async function draw(focus) {
       return await draw(focus);
     }
     renderedDocuments = new Map(loaded.map(doc => [doc.number, doc]));
-    selectedDictionaryVotes = dictionaryVotes(loaded);
-    if (activeSession && mode === "in-progress" && !activeSession.dictionaryDecisions && canEdit()) {
+    selectedDictionaryVotes = queue === "detail" ? new Map() : dictionaryVotes(loaded);
+    if (activeSession && mode === "in-progress" && queue !== "detail" && !activeSession.dictionaryDecisions && canEdit()) {
       replaceSession({...activeSession, dictionaryDecisions: freezeDictionaryVotes(selectedDictionaryVotes, activeSession.docs)});
     }
     reader.replaceChildren(...loaded.map(renderDocument));
@@ -1910,7 +1920,7 @@ async function beginWork(entries, {search, focusSentence, returnPreview} = {}) {
                    position: readingPosition()};
   if (search) session.search = search;
   if (returnPreview) session.returnPreview = returnPreview;
-  if (mode === "in-progress") session.dictionaryDecisions = freezeDictionaryVotes(selectedDictionaryVotes, docs);
+  if (mode === "in-progress" && queue !== "detail") session.dictionaryDecisions = freezeDictionaryVotes(selectedDictionaryVotes, docs);
   if (!writeSessions([...sessions, session])) return;
   cancelSearch();
   composingQuery = false;
@@ -2106,7 +2116,8 @@ async function prepareIssue(event) {
         ? "提出する文書で、範囲の読みを確認してください。"
         : "提出する文書の編集中の欄を確定するか、キャンセルしてください。");
     }
-    const candidateKeys = new Set(submitted.flatMap(doc => doc.sentences.flatMap(row =>
+    const bulk = submitted.filter(doc => doc.state === "bulk");
+    const candidateKeys = new Set(bulk.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed").map(dictionaryKey))));
     const operations = [], layoutReadings = [], dictionaryJoins = new Map();
     const replacements = new Map([...edits.values()].filter(op => op.op === "replace_units")
@@ -2142,7 +2153,7 @@ async function prepareIssue(event) {
       }
     }
     for (const doc of submitted) {
-      if (edits.get(doc.number + ":0:scope")?.op === "skip") continue;
+      if (doc.state !== "bulk" || edits.get(doc.number + ":0:scope")?.op === "skip") continue;
       for (const original of doc.sentences) {
         const action = edits.get(doc.number + ":" + original.number + ":scope")?.op;
         const row = action === "unskip" && original.status.startsWith("skip_") ? restoredSentence(original) : original;
@@ -2157,7 +2168,7 @@ async function prepareIssue(event) {
       }
     }
     operations.push(...dictionaryJoins.values(), ...layoutReadings);
-    const votes = dictionaryVotes(submitted, (doc, row) => {
+    const votes = dictionaryVotes(bulk, (doc, row) => {
       const documentAction = edits.get(doc.number + ":0:scope")?.op;
       const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
       return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction);

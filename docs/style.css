@@ -93,7 +93,8 @@ textarea { display: block; width: 100%; padding: 10px; border: 1px solid var(--l
 .document:is(.show-all, .search-result:not(.search-results-only)) > header .document-view-toggle {
   background: var(--accent-soft); color: var(--accent);
 }
-#reader:not(.has-visibility-filters, .search-active) .document-view-toggle { display: none; }
+#reader:not(.has-visibility-filters, .search-active) .document:not(.detail-document) .document-view-toggle,
+.detail-document:not(.show-all) > .detail-context { display: none; }
 #reader:not(.working) .document > header { color: var(--muted); background: var(--paper); }
 .actions { display: inline-flex; gap: 5px; flex-wrap: wrap; }
 .actions button { font-size: .82rem; min-height: 28px; }

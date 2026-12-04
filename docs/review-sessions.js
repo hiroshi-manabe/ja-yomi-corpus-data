@@ -315,7 +315,7 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
       return publicOperation;
     }),
   };
-  if (session.mode === "in-progress" && (candidateKeys.size || votes.size)) {
+  if (session.mode === "in-progress" && session.queue !== "detail" && (candidateKeys.size || votes.size)) {
     payload.dictionary_review = {disabled: (session.dictionaryDisabled ?? []).filter(key => candidateKeys.has(key))};
     if (votes.size) {
       const enabled = {}, support = {};
