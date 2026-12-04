@@ -1636,7 +1636,8 @@ function renderDocument(doc) {
     }
     if (detail && !sentence.detail?.length) continue;
     const dictionary = dictionaryNotes(sentence.dictionary, annotationEditing);
-    const hasReviewPoint = restoring || sentence.unskipped || dictionary || splitSuggestions || dictionaryJoins ||
+    const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
+      splitSuggestions || dictionaryJoins ||
       editingText || replacedText || sentence.readingPoints.length ||
       sentence.highlightedSpaces.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
