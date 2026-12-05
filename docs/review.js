@@ -199,6 +199,10 @@ function displayNumber(number) {
   return index.documents.find(doc => doc.number === number)?.display_number ?? number;
 }
 
+function firstReadingCue(doc, sentence, unit) {
+  return index.first_reading_cues?.[`${doc.number}:${sentence.number}:${unit.start}`];
+}
+
 function loadDoc(number) {
   const revision = index.documents.find(doc => doc.number === number)?.revision;
   const key = number + ":" + revision;
@@ -906,7 +910,10 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const current = unit.choices.find(choice => choice.reading === control.displayed);
   const bases = current?.ruby?.length ? current.ruby : control.displayed === unit.reading ? unit.ruby : [];
   const pieces = bases.length ? bases : [[0, chars.length, control.displayed]];
-  const mismatch = control.displayed && control.displayed === unit.reading && unit.dictionary_mismatch;
+  const assigned = control.displayed && control.displayed === unit.reading;
+  const mismatch = assigned && unit.dictionary_mismatch;
+  const firstReading = assigned && firstReadingCue(doc, sentence, unit);
+  const readingCue = mismatch || firstReading;
   const pair = unit.start > 0 && !unit.rendaku_separate && control.choices.some(kana => kana && kana !== control.displayed && control.displayed &&
     kana.slice(1) === control.displayed.slice(1) &&
     voiceGroups.some(group => group.includes(kana[0]) && group.includes(control.displayed[0])));
@@ -914,21 +921,27 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   for (const [i, [start, stop, reading]] of pieces.entries()) {
     appendSurface(box, end, start);
     const ruby = element("ruby", undefined, editing ? "ruby-control" : undefined);
-    const base = mismatch && i === 0 ? element("span") : ruby;
+    const base = readingCue && i === 0 ? element("span") : ruby;
     appendSurface(base, start, stop);
     if (base !== ruby) ruby.append(base);
     const rt = element("rt");
     if (reading && pair && start === 0) rt.append(element("span", hiragana(reading[0]), "voicing"), hiragana(reading.slice(1)));
     else rt.textContent = reading ? hiragana(reading) : omitted ? "∅" : "―";
-    if (mismatch && i === 0) {
-      const note = element("span", "辞書にない読み · 付与 " + hiragana(unit.reading) +
-        " · 辞書 " + mismatch.map(hiragana).join("、"), "dictionary-reading-note");
+    if (readingCue && i === 0) {
+      const reasons = [];
+      if (mismatch) reasons.push("辞書にない読み · 付与 " + hiragana(unit.reading) +
+        " · 辞書 " + mismatch.map(hiragana).join("、") + (firstReading ? "。" : ""));
+      if (firstReading) {
+        const [occurrences, documents] = firstReading;
+        reasons.push(`この表記は確認済みの${occurrences}件・${documents}文書に出ていますが、この読みは初出です。`);
+      }
+      const note = element("span", reasons.join(" "), "dictionary-reading-note");
       note.id = "dictionary-reading-" + doc.number + "-" + sentence.number + "-" + unit.start;
       note.hidden = true;
       const toggle = button(undefined, () => {
         note.hidden = !note.hidden;
         toggle.setAttribute("aria-expanded", String(!note.hidden));
-      }, unit.surface + "の辞書読みを確認");
+      }, unit.surface + "の読みの確認理由を表示");
       toggle.className = "dictionary-reading-toggle";
       toggle.setAttribute("aria-label", toggle.title);
       toggle.setAttribute("aria-expanded", "false");
@@ -1771,7 +1784,8 @@ function renderDocument(doc) {
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length ||
       sentence.highlightedSpaces.size || sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
-        unit.dictionary_mismatch || unit.web_evidence || alwaysHighlightReading(unit));
+        unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || unit.web_evidence ||
+        alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
     row.id = "sentence-" + sentence.number;
