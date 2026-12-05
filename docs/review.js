@@ -878,6 +878,10 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const evidence = unit.web_evidence;
   if (evidence && control.displayed === evidence.reading) {
     footnotes.push({...evidence, anchor: box.lastElementChild, span: [unit.start, unit.end], repeatReading: evidence.reading});
+  } else if (unit.reading && unit.review.length && control.displayed === unit.reading &&
+      index.unconfirmed_reading_searches?.[sentence.number]?.some(([start, end]) => start === unit.start && end === unit.end)) {
+    footnotes.push({anchor: box.lastElementChild, span: [unit.start, unit.end], repeatReading: unit.reading,
+      note_ja: "検索で読みを確認できなかったため、暫定です。"});
   }
   return box;
 }
