@@ -265,3 +265,16 @@ a { color: var(--accent); }
 
 .missing-ruby { background: #fee2e2; color: #8f1919; outline: 2px solid #b42323; text-decoration: underline wavy; }
 .missing-ruby-note { color: #a12525; font-weight: 700; }
+
+.unit:has(.dictionary-reading-toggle) { position: relative; }
+.dictionary-reading-toggle {
+  all: unset; cursor: pointer; padding-inline: .18em; border-bottom: 1px solid #af5c39;
+  border-radius: 3px 3px 1px 1px; background: #f9dece; color: #8a3218; font-weight: 700;
+}
+.dictionary-reading-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dictionary-reading-note {
+  position: absolute; inset-inline-start: 0; inset-block-start: 100%; z-index: 3;
+  width: max-content; max-width: min(26ch, 65vw); white-space: normal;
+  background: #fff8f2; color: #75351e; border: 1px solid #e3c5b5; border-radius: 5px;
+  padding: .35em .55em; font: 650 .85rem/1.5 var(--gothic);
+}

@@ -298,7 +298,9 @@ export function dictionaryVotes(docs, include = () => true) {
         const signature = JSON.stringify([lemma, reading, pos]);
         const decisions = votes.get(doc.number);
         if (!decisions.has(signature)) decisions.set(signature, {...decision, reasons: new Set()});
-        decisions.get(signature).reasons.add(decision.reason);
+        const saved = decisions.get(signature);
+        saved.confirmation_required &&= Boolean(decision.confirmation_required);
+        saved.reasons.add(decision.reason);
       }
     }
   }
@@ -306,15 +308,17 @@ export function dictionaryVotes(docs, include = () => true) {
     const counts = new Map();
     for (const decisions of documents.values()) {
       if (decisions.size !== 1) continue;
-      const [signature, {proposal}] = decisions.entries().next().value;
+      const [signature, {proposal, confirmation_required: confirm}] = decisions.entries().next().value;
       if (!proposal) continue;
-      const count = (counts.get(signature)?.count ?? 0) + 1;
-      counts.set(signature, {proposal, count});
+      const tally = counts.get(signature) ?? {proposal, count: 0, automatic: 0};
+      tally.count++;
+      if (!confirm) tally.automatic++;
+      counts.set(signature, tally);
     }
     const [best, second] = [...counts.values()].sort((a, b) => b.count - a.count);
     const proposal = best && best.count !== second?.count ? best.proposal : null;
     return [key, {documents, proposal,
-                  enabled: Boolean(best && best.count * 2 > documents.size)}];
+                  enabled: Boolean(proposal && best.automatic * 2 > documents.size)}];
   }));
 }
 

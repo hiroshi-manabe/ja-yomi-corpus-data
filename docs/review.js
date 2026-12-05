@@ -2,7 +2,7 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=required-ruby";
+  submissionReservation} from "./review-sessions.js?v=dictionary-reading-cues";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -683,10 +683,11 @@ function votedDictionaryBadge(entry, editing) {
 
   const info = element("details", undefined, "dictionary-info");
   const summary = element("summary", "ⓘ");
-  summary.setAttribute("aria-label", surface + (addition ? "の原文の読みと辞書情報" : "の文書別判断"));
+  summary.setAttribute("aria-label", surface + (addition ? "の読みと辞書情報" : "の文書別判断"));
   info.append(summary);
   if (addition) {
-    info.append(element("p", "原文の読み · " + addition.source));
+    info.append(element("p", addition.source ? "原文の読み · " + addition.source :
+      "付与された読み · " + hiragana(entry.reading) + "（登録するには候補をオンにします）"));
     const existing = addition.existing.map(({reading, pos}) =>
       reading + "（" + pos.filter(part => part !== "*").join("・") + "）");
     info.append(element("p", "既存の辞書項目 · " + (existing.join("、") || "なし")));
@@ -838,16 +839,16 @@ function bindRuby(node, control) {
   let timeout, long = false;
   function stop() { clearTimeout(timeout); }
   node.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || event.target.closest(".boundary-join-toggle, .hiragana-marker")) return;
+    if (event.button !== 0 || event.target.closest(".boundary-join-toggle, .hiragana-marker, .dictionary-reading-toggle")) return;
     long = false;
     timeout = setTimeout(() => { long = true; control.clear(); }, 520);
   });
   for (const event of ["pointerup", "pointercancel", "pointerleave"]) node.addEventListener(event, stop);
   node.addEventListener("click", event => {
-    if (!long && !event.target.closest(".boundary-join-toggle, .hiragana-marker")) control.next();
+    if (!long && !event.target.closest(".boundary-join-toggle, .hiragana-marker, .dictionary-reading-toggle")) control.next();
   });
   node.addEventListener("keydown", event => {
-    if (event.target.closest(".boundary-join-toggle, .hiragana-marker")) return;
+    if (event.target.closest(".boundary-join-toggle, .hiragana-marker, .dictionary-reading-toggle")) return;
     if (["Enter", " ", "Delete", "Backspace"].includes(event.key)) {
       event.preventDefault();
       if (["Delete", "Backspace"].includes(event.key)) control.clear();
@@ -905,6 +906,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const current = unit.choices.find(choice => choice.reading === control.displayed);
   const bases = current?.ruby?.length ? current.ruby : control.displayed === unit.reading ? unit.ruby : [];
   const pieces = bases.length ? bases : [[0, chars.length, control.displayed]];
+  const mismatch = control.displayed && control.displayed === unit.reading && unit.dictionary_mismatch;
   const pair = unit.start > 0 && !unit.rendaku_separate && control.choices.some(kana => kana && kana !== control.displayed && control.displayed &&
     kana.slice(1) === control.displayed.slice(1) &&
     voiceGroups.some(group => group.includes(kana[0]) && group.includes(control.displayed[0])));
@@ -912,17 +914,36 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   for (const [i, [start, stop, reading]] of pieces.entries()) {
     appendSurface(box, end, start);
     const ruby = element("ruby", undefined, editing ? "ruby-control" : undefined);
-    appendSurface(ruby, start, stop);
+    const base = mismatch && i === 0 ? element("span") : ruby;
+    appendSurface(base, start, stop);
+    if (base !== ruby) ruby.append(base);
     const rt = element("rt");
     if (reading && pair && start === 0) rt.append(element("span", hiragana(reading[0]), "voicing"), hiragana(reading.slice(1)));
     else rt.textContent = reading ? hiragana(reading) : omitted ? "∅" : "―";
+    if (mismatch && i === 0) {
+      const note = element("span", "辞書にない読み · 付与 " + hiragana(unit.reading) +
+        " · 辞書 " + mismatch.map(hiragana).join("、"), "dictionary-reading-note");
+      note.id = "dictionary-reading-" + doc.number + "-" + sentence.number + "-" + unit.start;
+      note.hidden = true;
+      const toggle = button(undefined, () => {
+        note.hidden = !note.hidden;
+        toggle.setAttribute("aria-expanded", String(!note.hidden));
+      }, unit.surface + "の辞書読みを確認");
+      toggle.className = "dictionary-reading-toggle";
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-controls", note.id);
+      toggle.append(...rt.childNodes);
+      rt.append(toggle);
+      box.append(note);
+    }
     ruby.append(rt);
     if (!editing) {
       box.append(ruby);
       end = stop;
       continue;
     }
-    const trigger = markers.some(marker => start <= marker.cut && marker.cut < stop) ? rt : ruby;
+    const trigger = base !== ruby ? base : markers.some(marker => start <= marker.cut && marker.cut < stop) ? rt : ruby;
     trigger.setAttribute("role", "button");
     trigger.tabIndex = 0;
     trigger.dataset.focus = control.key + ":" + i;
@@ -1749,7 +1770,8 @@ function renderDocument(doc) {
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length ||
       sentence.highlightedSpaces.size || sentence.hiraganaLookalikes.size ||
-      sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) || unit.web_evidence || alwaysHighlightReading(unit));
+      sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
+        unit.dictionary_mismatch || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
     row.id = "sentence-" + sentence.number;
