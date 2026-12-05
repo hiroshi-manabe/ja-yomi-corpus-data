@@ -1,3 +1,5 @@
+import {requiresReading} from "./syntax.js?v=required-ruby";
+
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
 export async function openSessionStore(onChange) {
@@ -54,6 +56,56 @@ const sentenceIn = (doc, number) => doc?.sentences.find(row => row.number === nu
 const spanUnit = (units, [start, end]) => units.find(unit => unit.start === start && unit.end === end);
 const sameSpan = (first, second) => first?.[0] === second?.[0] && first?.[1] === second?.[1];
 export const isReviewRangeEdit = action => ["clear", "mark_kana", "mark_number"].includes(action);
+
+export function missingRequiredRuby(unit) {
+  if (unit.reading || unit.surface === "〇" ||
+      /^[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?$/u.test(unit.surface)) return false;
+  if (unit.review?.includes("missing_required_ruby")) return true;
+  if (unit.target === undefined) return requiresReading(unit.surface);
+  return unit.target && (!unit.choices?.some(choice => choice.reading === null) || Boolean(unit.review?.length));
+}
+
+export function firstMissingRuby(doc, operations) {
+  const relevant = operations.filter(op => op.doc === doc.number);
+  const documentAction = relevant.find(op => op.sentence === undefined && ["skip", "unskip", "exclude"].includes(op.op))?.op;
+  if (["skip", "exclude"].includes(documentAction) || (doc.skipped && documentAction !== "unskip")) return;
+  for (const original of doc.sentences) {
+    const actions = relevant.filter(op => op.sentence === original.number);
+    const scope = actions.find(op => ["skip", "unskip", "exclude"].includes(op.op))?.op;
+    if (original.status === "excluded" || ["skip", "exclude"].includes(scope) ||
+        (skipped(original) && scope !== "unskip")) continue;
+    const row = scope === "unskip" ? {...original, ...original.restorable} : original;
+    const base = row.units?.length ? row.units : (row.tentative_boundary?.units ??
+      (row.text ? [[0, [...row.text].length, row.text]] : [])).map(([start, end, surface]) => ({start, end, surface}));
+    const missing = new Map(base.filter(missingRequiredRuby).map(unit => [unit.start, unit]));
+    for (const op of actions) {
+      if (op.op === "resolve_boundary" && !row.units?.length) missing.clear();
+      if (op.op === "review_comment") {
+        for (const {span} of row.detail ?? []) for (const [start, unit] of missing) {
+          if (start >= span[0] && unit.end <= span[1]) missing.delete(start);
+        }
+      }
+      if (op.op === "reading" || op.op === "clear") {
+        const unit = base.find(unit => unit.start === op.span[0] && unit.end === op.span[1]);
+        if (op.op === "clear" || op.reading || unit?.choices?.some(choice => choice.reading === null)) missing.delete(op.span[0]);
+        else if (unit?.target) missing.set(unit.start, unit);
+      }
+      if (op.op === "replace_units" || op.op === "replace_range") {
+        let start = op.span?.[0] ?? 0;
+        const end = op.span?.[1] ?? Infinity;
+        for (const key of missing.keys()) if (start <= key && key < end) missing.delete(key);
+        for (const part of op.units) {
+          const next = start + [...part.surface].length;
+          const existing = base.find(unit => unit.start === start && unit.end === next &&
+            unit.surface === part.surface && unit.reading === part.reading);
+          if (missingRequiredRuby(existing ?? part)) missing.set(start, part);
+          start = next;
+        }
+      }
+    }
+    if (missing.size) return {sentence: row.number, surface: missing.values().next().value.surface};
+  }
+}
 
 export function reviewMarkOperation(unit) {
   if (!unit || unit.target) return null;

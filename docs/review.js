@@ -1,8 +1,8 @@
-import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=optional-reading";
+import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=required-ruby";
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
-  isAnnotationEdit, isReviewRangeEdit, reviewMarkOperation,
+  firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=returned-issues";
+  submissionReservation} from "./review-sessions.js?v=required-ruby";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -883,7 +883,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     box.title = reasons.join(" / ") + " · " + unit.start + "–" + unit.end;
   }
   if (unit.review.length) box.classList.add("reading-review");
-  const missingReading = unit.target && !unit.reading && unit.review.length > 0;
+  const missingReading = missingRequiredRuby(unit);
   if (missingReading) box.title = [box.title, "要確認（読み未取得）"].filter(Boolean).join(" · ");
   if (!unit.target) {
     appendSurface(box, 0, chars.length);
@@ -895,6 +895,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     displayed: unit.reading, choices: unit.choices.map(choice => choice.reading),
   };
   box.displayedReading = control.displayed;
+  box.classList.toggle("missing-ruby", missingReading && !control.displayed && !control.cleared);
   const omitted = control.displayed === null && !control.cleared && control.choices.includes(null) &&
     (!missingReading || (editing && edits.get(control.key)?.op === "reading"));
   if (omitted && !editing) {
@@ -1715,6 +1716,8 @@ function renderDocument(doc) {
     const restoring = skipped && sentenceAction === "unskip";
     const displayed = restoring ? restoredSentence(original) :
       saved ? {...original, ...saved, status: original.status} : original;
+    const missingWithoutUnits = !displayed.units?.length && !displayed.status.startsWith("skip_") &&
+      firstMissingRuby({...doc, sentences: [displayed]}, []);
     const sourceText = displayed.text ?? "";
     const detailedSearch = new Set(detail ? displayed.detail?.filter(item =>
       item.span && (item.web_search || item.sources?.length)) : []);
@@ -1744,9 +1747,9 @@ function renderDocument(doc) {
       entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary, annotationEditing);
     const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
-      editingText || replacedText || sentence.readingPoints.length ||
+      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length ||
       sentence.highlightedSpaces.size || sentence.hiraganaLookalikes.size ||
-      sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
+      sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
     row.id = "sentence-" + sentence.number;
@@ -1757,10 +1760,11 @@ function renderDocument(doc) {
     const label = element("a", String(sentence.number), "id");
     label.href = "#sentence-" + sentence.number;
     const text = element("p", undefined, "text");
+    if (missingWithoutUnits && !replacedText) text.classList.add("missing-ruby");
     if (tentative && (sentence.units || completed)) text.classList.add("boundary-guide");
     const actions = rowEditing ? scopeActions(doc, original) : null;
     actions?.classList.add("controls");
-    if (annotationEditing && !detail && (doc.state === "completed" || sentence.status === "boundary_review")) {
+    if (annotationEditing && !detail && (doc.state === "completed" || sentence.status === "boundary_review" || sentence.units?.some(missingRequiredRuby))) {
       const editor = button("⚒", () => openSentenceEditor(doc, sentence, text, editKey), "区切りと読みを編集");
       editor.setAttribute("aria-label", editor.title);
       actions.prepend(editor);
@@ -1791,8 +1795,12 @@ function renderDocument(doc) {
       const reason = status === "skip_source" && (sentence.source_skip_note ?? index.source_skip_notes?.[sentence.number]);
       row.append(element("p", notes[status] + qualifier + (reason ? " — " + reason : ""), "sentence-note"));
     }
-    if (sentence.units?.some(unit => unit.target && !unit.reading && unit.review.length)) {
-      row.append(element("p", "要確認（読み未取得）", "sentence-note"));
+    const replacement = replacedText && edits.get(editKey);
+    if (replacement && !firstMissingRuby({...doc, sentences: [sentence]}, [replacement])) {
+      for (const warning of text.querySelectorAll(".missing-ruby")) warning.classList.remove("missing-ruby");
+    }
+    if (text.classList.contains("missing-ruby") || text.querySelector(".missing-ruby")) {
+      row.append(element("p", "読み未取得 · 読みを入れるか、詳細処理・スキップ・除外を指定してください。", "sentence-note missing-ruby-note"));
     }
     for (const {word, start, end, anchor} of sentence.readingPoints) {
       footnotes.push({span: [start, end], anchor, note_ja: `${word}：${readingConventions.get(word)}`});
@@ -2265,6 +2273,7 @@ async function showReturn(submission, receipt, body, version) {
         revisions: Object.fromEntries(docs.map(item => [item.number, item.revision])), operations};
       if (dropped.length) payload.drop_returned = dropped;
       if (original.dictionary_review && docs.length) payload.dictionary_review = original.dictionary_review;
+      await checkRequiredRuby(payload);
       const session = {id: crypto.randomUUID(), phase: "prepared", payload, privateNotes: {}, docs,
         edits: [], editors: []};
       if (!writeSessions([...sessions, session])) return;
@@ -2375,6 +2384,17 @@ async function reopenPreparedIssue(id, {retry = false} = {}) {
   } catch (error) { notice(error.message); }
 }
 
+async function checkRequiredRuby(payload) {
+  const docs = await Promise.all(Object.keys(payload.revisions ?? {}).map(number => loadDoc(Number(number))));
+  for (const doc of docs) {
+    const missing = firstMissingRuby(doc, payload.operations);
+    if (!missing) continue;
+    $("sentence-" + missing.sentence)?.scrollIntoView({block: "center"});
+    throw new Error("読み未取得 · 文書 " + displayNumber(doc.number) + "・文 " + missing.sentence + "「" +
+      missing.surface + "」。読みを入れるか、詳細処理・スキップ・除外を指定してください。");
+  }
+}
+
 async function prepareIssue(event) {
   if (issuePreparing || !reviewLoaded || !canEdit()) return;
   const fromBottom = event.currentTarget.id === "submit-bottom";
@@ -2475,6 +2495,7 @@ async function prepareIssue(event) {
       return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction);
     });
     const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
+    await checkRequiredRuby(submission.payload);
     const reviewDraft = {...activeSession, position: readingPosition(), edits: [...edits], editors: [...editors]};
     const prepared = {...session, id: crypto.randomUUID(), phase: "prepared", ...submission,
                       docs: session.docs.filter(doc => Object.hasOwn(submission.payload.revisions, doc.number)),

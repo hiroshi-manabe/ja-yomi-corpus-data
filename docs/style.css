@@ -262,3 +262,6 @@ a { color: var(--accent); }
 #returned-review [hidden] { display: none; }
 .return-operation { border-block-start: 1px solid #8885; margin-block-start: .75rem; padding-block-start: .75rem; }
 .return-operation p { margin-block: .3rem; overflow-wrap: anywhere; }
+
+.missing-ruby { background: #fee2e2; color: #8f1919; outline: 2px solid #b42323; text-decoration: underline wavy; }
+.missing-ruby-note { color: #a12525; font-weight: 700; }

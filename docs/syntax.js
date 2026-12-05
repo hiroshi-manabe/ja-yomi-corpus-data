@@ -59,9 +59,14 @@ const optionalReading = /^(?:[wｗ]+|(?:[〇○◯零一二三四五六七八九
 
 export const allowsNoReading = surface => optionalReading.test(surface);
 
+export const requiresReading = surface => surface !== "〇" && !allowsNoReading(surface) &&
+  (bearing.test(surface) || /[0-9０-９]/u.test(surface) && /\p{L}/u.test(surface));
+
 export function validReading(unit) {
   if (allowsNoReading(unit.surface)) return !unit.reading || kana.test(unit.reading);
-  if (!unit.reading) return !bearing.test(unit.surface);
+  if (!unit.reading) return !requiresReading(unit.surface);
+  const repetition = unit.surface.match(/^([ぁ-ゖァ-ヺｦ-ﾟー]+)×[2２]$/u);
+  if (repetition && unit.reading === katakana(repetition[1]).repeat(2)) return true;
   const written = katakana(unit.surface.replace(/[〜～ーｰ]+/gu, "ー"));
   const letters = [...written];
   const memo = new Map();
@@ -76,6 +81,9 @@ export function validReading(unit) {
     } else if (bearing.test(next)) {
       ok = false;
       for (let end = j + 1; !ok && end <= unit.reading.length; end++) ok = match(i + 1, end);
+    } else if (requiresReading(unit.surface) && /[0-9]/u.test(next)) {
+      ok = false;
+      for (let end = j; !ok && end <= unit.reading.length; end++) ok = match(i + 1, end);
     } else {
       ok = match(i + 1, j);
     }
