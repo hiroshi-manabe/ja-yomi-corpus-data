@@ -620,7 +620,8 @@ function votedDictionaryBadge(entry, editing) {
   const proposal = decision ? decision.proposal : entry.decision.proposal;
   const surface = proposal?.lemma ?? entry.surface;
   const reading = proposal?.reading ?? entry.reading;
-  const text = "辞書候補 · " + surface + "（" + hiragana(reading) + "）";
+  const addition = entry.reading_addition;
+  const text = (addition ? "読み追加" : "辞書候補") + " · " + surface + "（" + hiragana(reading) + "）";
   const toggle = editing && mode === "in-progress" && vote;
   const badge = toggle ? button(text, () => {
     if (!canEdit()) return;
@@ -642,8 +643,14 @@ function votedDictionaryBadge(entry, editing) {
 
   const info = element("details", undefined, "dictionary-info");
   const summary = element("summary", "ⓘ");
-  summary.setAttribute("aria-label", surface + "の文書別判断");
+  summary.setAttribute("aria-label", surface + (addition ? "の原文の読みと辞書情報" : "の文書別判断"));
   info.append(summary);
+  if (addition) {
+    info.append(element("p", "原文の読み · " + addition.source));
+    const existing = addition.existing.map(({reading, pos}) =>
+      reading + "（" + pos.filter(part => part !== "*").join("・") + "）");
+    info.append(element("p", "既存の辞書項目 · " + (existing.join("、") || "なし")));
+  }
   if (surface !== entry.surface || reading !== entry.reading) {
     info.append(element("p", "文中の表記 · " + entry.surface + "（" + hiragana(entry.reading) + "）"));
   }
