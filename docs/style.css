@@ -129,6 +129,18 @@ textarea { display: block; width: 100%; padding: 10px; border: 1px solid var(--l
 .source-space > span { font-size: 0; }
 .source-space::after { content: "␣"; content: "␣" / ""; }
 .source-space.japanese-space { color: #892d32; background: #ffe0e0; border-radius: .14em; }
+.hiragana-lookalike { white-space: nowrap; }
+.hiragana-marker {
+  position: relative; padding: 0 .15em; min-height: 0; margin-inline-start: .12em;
+  color: var(--focus); background: var(--changed-sheet); border-color: var(--changed-line);
+  font: 650 .52em/1.3 var(--gothic); vertical-align: .45em; user-select: none;
+}
+.hiragana-marker::before { content: "ひ"; content: "ひ" / ""; }
+.hiragana-marker[aria-expanded=true]::after {
+  content: attr(aria-label); position: absolute; z-index: 2; inset-block-start: 100%; inset-inline-start: 0;
+  padding: .2em .35em; color: var(--ink); background: var(--sheet); border: 1px solid var(--changed-line);
+  border-radius: 4px; white-space: nowrap; font-size: 1.2em;
+}
 ruby { ruby-position: over; }
 rt { font-size: .5635em; user-select: none; }
 .ruby-control { cursor: pointer; touch-action: manipulation; }

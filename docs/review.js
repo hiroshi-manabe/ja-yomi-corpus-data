@@ -80,7 +80,34 @@ function japaneseSpaceOffsets(text) {
   }));
 }
 
-function groupText(text, originalOffset, highlightedSpaces) {
+function hiraganaLookalikeOffsets(text) {
+  const chars = [...text], offsets = new Set();
+  const katakanaChar = /\p{Script=Katakana}/u;
+  for (const [index, char] of chars.entries()) {
+    if ("へべぺ".includes(char) &&
+        (katakanaChar.test(chars[index - 1] ?? "") || katakanaChar.test(chars[index + 1] ?? ""))) {
+      offsets.add(index);
+    }
+  }
+  return offsets;
+}
+
+function hiraganaLookalike(char) {
+  const wrapper = element("span", char, "kana hiragana-lookalike");
+  const label = 'ひらがなの「' + char + '」';
+  const marker = button(undefined, event => {
+    event.stopPropagation();
+    marker.setAttribute("aria-expanded", String(marker.getAttribute("aria-expanded") !== "true"));
+  }, label);
+  marker.className = "hiragana-marker";
+  marker.setAttribute("aria-label", label);
+  marker.setAttribute("aria-expanded", "false");
+  marker.addEventListener("blur", () => marker.setAttribute("aria-expanded", "false"));
+  wrapper.append(marker);
+  return wrapper;
+}
+
+function groupText(text, originalOffset, {highlightedSpaces, hiraganaLookalikes}) {
   const fragment = document.createDocumentFragment();
   for (const part of text.match(/[\t\p{Zs}]|[\p{Script=Hiragana}\p{Script=Katakana}ー]+|[^\t\p{Zs}\p{Script=Hiragana}\p{Script=Katakana}ー]+/gu) || []) {
     if (/^[\t\p{Zs}]$/u.test(part)) {
@@ -89,6 +116,13 @@ function groupText(text, originalOffset, highlightedSpaces) {
       marker.classList.toggle("japanese-space", highlightedSpaces.has(originalOffset));
       marker.append(element("span", part));
       fragment.append(marker);
+    } else if (hiraganaLookalikes.size && /[へべぺ]/u.test(part)) {
+      let offset = originalOffset;
+      for (const piece of part.split(/([へべぺ])/u).filter(Boolean)) {
+        fragment.append(hiraganaLookalikes.has(offset) && /^[へべぺ]$/u.test(piece)
+          ? hiraganaLookalike(piece) : element("span", piece, "kana"));
+        offset += [...piece].length;
+      }
     } else {
       fragment.append(element("span", part, /^[\p{Script=Hiragana}\p{Script=Katakana}ー]/u.test(part) ? "kana" : "nonkana"));
     }
@@ -111,7 +145,7 @@ function readingConventionMatches(text) {
 function renderSourceText(text, start, sentence) {
   const points = sentence.readingPoints;
   const anchors = sentence.detailSearchAnchors;
-  if (!points.length && !anchors.size) return groupText(text, start, sentence.highlightedSpaces);
+  if (!points.length && !anchors.size) return groupText(text, start, sentence);
   const fragment = document.createDocumentFragment();
   const chars = [...text];
   const end = start + chars.length;
@@ -120,7 +154,7 @@ function renderSourceText(text, start, sentence) {
     const content = document.createDocumentFragment();
     let offset = from;
     const append = end => {
-      content.append(groupText(chars.slice(offset - start, end - start).join(""), offset, sentence.highlightedSpaces));
+      content.append(groupText(chars.slice(offset - start, end - start).join(""), offset, sentence));
       offset = end;
     };
     for (const cut of anchors.keys()) {
@@ -776,16 +810,16 @@ function bindRuby(node, control) {
   let timeout, long = false;
   function stop() { clearTimeout(timeout); }
   node.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || event.target.closest(".boundary-join-toggle")) return;
+    if (event.button !== 0 || event.target.closest(".boundary-join-toggle, .hiragana-marker")) return;
     long = false;
     timeout = setTimeout(() => { long = true; control.clear(); }, 520);
   });
   for (const event of ["pointerup", "pointercancel", "pointerleave"]) node.addEventListener(event, stop);
   node.addEventListener("click", event => {
-    if (!long && !event.target.closest(".boundary-join-toggle")) control.next();
+    if (!long && !event.target.closest(".boundary-join-toggle, .hiragana-marker")) control.next();
   });
   node.addEventListener("keydown", event => {
-    if (event.target.closest(".boundary-join-toggle")) return;
+    if (event.target.closest(".boundary-join-toggle, .hiragana-marker")) return;
     if (["Enter", " ", "Delete", "Backspace"].includes(event.key)) {
       event.preventDefault();
       if (["Delete", "Backspace"].includes(event.key)) control.clear();
@@ -1659,7 +1693,8 @@ function renderDocument(doc) {
     const detailSearchAnchors = new Map([...detailedSearch].map(item => item.span[1]).sort((a, b) => a - b)
       .map(end => [end, null]));
     const sentence = {...displayed, highlightedSpaces: japaneseSpaceOffsets(sourceText),
-      readingPoints: readingConventionMatches(sourceText), detailSearchAnchors};
+      readingPoints: readingConventionMatches(sourceText), hiraganaLookalikes: hiraganaLookalikeOffsets(sourceText),
+      detailSearchAnchors};
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
@@ -1682,7 +1717,7 @@ function renderDocument(doc) {
     const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || sentence.readingPoints.length ||
-      sentence.highlightedSpaces.size ||
+      sentence.highlightedSpaces.size || sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || unit.web_evidence || alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
