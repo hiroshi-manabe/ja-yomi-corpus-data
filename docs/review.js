@@ -842,7 +842,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const current = unit.choices.find(choice => choice.reading === control.displayed);
   const bases = current?.ruby?.length ? current.ruby : control.displayed === unit.reading ? unit.ruby : [];
   const pieces = bases.length ? bases : [[0, chars.length, control.displayed]];
-  const pair = !unit.rendaku_separate && control.choices.some(kana => kana && kana !== control.displayed && control.displayed &&
+  const pair = unit.start > 0 && !unit.rendaku_separate && control.choices.some(kana => kana && kana !== control.displayed && control.displayed &&
     kana.slice(1) === control.displayed.slice(1) &&
     voiceGroups.some(group => group.includes(kana[0]) && group.includes(control.displayed[0])));
   let end = 0;
