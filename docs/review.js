@@ -744,6 +744,30 @@ function dictionaryNotes(entries, editing) {
   return notes;
 }
 
+function orderedReadingChoices(unit) {
+  const choices = unit.choices.map(choice => choice.reading);
+  const start = choices.indexOf(unit.reading);
+  if (start > 0) choices.push(...choices.splice(0, start));
+  const history = index.reading_frequencies?.[unit.surface];
+  if (!history || choices.length < 3) return choices;
+  const [first, ...alternatives] = choices;
+  let pending = alternatives.filter(reading => reading !== null)
+    .sort((a, b) => (history[b] ?? 0) - (history[a] ?? 0));
+  const ordered = [first];
+  while (pending.length) {
+    const head = ordered.at(-1);
+    const group = head && voiceGroups.find(group => group.includes(head[0]));
+    if (group) {
+      const siblings = reading => group.includes(reading[0]) && reading.slice(1) === head.slice(1);
+      ordered.push(...alternatives.filter(reading => reading && pending.includes(reading) && siblings(reading)));
+      pending = pending.filter(reading => !siblings(reading));
+    }
+    if (pending.length) ordered.push(pending.shift());
+  }
+  if (alternatives.includes(null)) ordered.push(null);
+  return ordered;
+}
+
 function readingChoice(doc, sentence, unit, indexAt) {
   const base = doc.number + ":" + sentence.number + ":" + unit.start;
   const key = base + (unit.layout ? ":" + JSON.stringify(unit.layout) : "");
@@ -751,9 +775,7 @@ function readingChoice(doc, sentence, unit, indexAt) {
   const existing = edits.get(key) ?? edits.get(priorKey);
   const cleared = existing?.op === "clear";
   const displayed = cleared ? null : existing ? existing.reading : unit.reading;
-  const choices = unit.choices.map(choice => choice.reading);
-  const start = choices.indexOf(unit.reading);
-  if (start > 0) choices.push(...choices.splice(0, start));
+  const choices = orderedReadingChoices(unit);
   const optional = choices.includes(null);
   function change(reading, clear = false) {
     if (priorKey !== key) edits.delete(priorKey);
