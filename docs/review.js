@@ -2,7 +2,7 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   isAnnotationEdit, isReviewRangeEdit, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=ff2b81251316";
+  submissionReservation} from "./review-sessions.js?v=returned-issues";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -391,6 +391,12 @@ function currentHistoryActions(actions) {
 
 function staleIssue(session) {
   const actions = session.payload?.dictionary_actions;
+  if (session.payload?.return_of) {
+    const pending = index.submission_receipts?.[session.payload.return_of]?.returned ?? [];
+    const allowed = new Set(pending.filter(item => !item.child).map(item => item.doc));
+    if ([...session.docs.map(doc => doc.number), ...(session.payload.drop_returned ?? [])]
+      .some(number => !allowed.has(number))) return true;
+  }
   return actions ? currentHistoryActions(actions).length !== actions.length : staleDocuments(session, index).length > 0;
 }
 
@@ -1494,7 +1500,7 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       checkbox.type = "checkbox";
       checkbox.setAttribute("aria-label", unit.surface + "の辞書登録");
       checkbox.checked = draft.register.some(matches);
-      const existing = element("small", "辞書に同じ読みあり");
+      const existing = element("small", "同じ表記・同じ読みの項目が辞書にあります", "existing-dictionary-reading");
       const known = doc.split_readings?.[unit.surface];
       const validEntry = () => /^[ァ-ヺー]+$/u.test(unit.reading ?? "") && validReading(unit);
       function updateRegistration() {
@@ -1856,6 +1862,7 @@ async function draw(focus) {
   rememberPreview();
   renderWorkControls();
   renderSavedSessions();
+  renderReturnedIssues();
   if (historyOpen) renderDictionaryHistory();
   try {
     const entries = activeSession ? index.documents : activeEntries();
@@ -2047,6 +2054,231 @@ async function showActiveWork() {
   }
 }
 
+const returnedLabels = {
+  reading: "読みの変更", clear: "読みの取り消し", mark_kana: "詳細処理へ", mark_number: "詳細処理へ",
+  skip: "スキップ", unskip: "スキップ解除", exclude: "除外", replace_units: "文の編集",
+  replace_range: "範囲の編集", resolve_boundary: "区切りの選択", join_dictionary_boundaries: "辞書の区切りを結合",
+  split_reading: "読みの分割", keep_kana_boundary: "区切りを維持", review_comment: "コメント", revert: "元に戻す",
+  approve_bulk: "一括処理の確認", approve_details: "詳細処理の確認",
+};
+const returnedReasons = {
+  "submitted revision unavailable": "提出時点の文書を比較できませんでした。",
+  "document unavailable": "文書を利用できません。",
+  "document metadata changed": "文書の処理状態または設定が変わりました。",
+  "sentence selection changed": "文の構成が変わりました。",
+  "dictionary candidates changed": "辞書候補が変わりました。",
+  "document-wide edit overlaps changes": "文書全体の操作と更新が重なりました。",
+  "sentence unavailable": "対象の文を利用できません。",
+  "edited sentence changed": "編集した文が更新されました。",
+};
+const issuePage = (number, base = index.issue_url) => new URL(String(number), base).href;
+let returnViewVersion = 0;
+
+function renderReturnedIssues() {
+  const items = Object.entries(index.submission_receipts ?? {}).filter(([, receipt]) =>
+    receipt.status === "returned" && receipt.returned?.some(item => !item.child));
+  $("returned-issues").hidden = !items.length;
+  $("returned-list").replaceChildren(...items.map(([submission, receipt]) => {
+    const count = receipt.returned.filter(item => !item.child).length;
+    const row = element("li", undefined, "toolbar");
+    const link = element("a", "#" + receipt.issue + " 元のイシュー");
+    link.href = issuePage(receipt.issue);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    row.append(element("span", "取り込み済み " + receipt.applied.length + "文書 · 差し戻し " + count + "文書"),
+      link, button("差し戻しを確認", () => openReturn(submission, receipt)));
+    return row;
+  }));
+}
+
+function returnProposal(op, row) {
+  const span = op.span && row?.text && [...row.text].slice(...op.span).join("");
+  const detail = op.units ? printUnits(op.units) : op.op === "reading"
+    ? [span, op.prior, "→", op.reading].filter(Boolean).join(" ")
+    : op.comment ?? (op.op === "resolve_boundary" ? (op.join ? "結合" : "分割") : span);
+  return (returnedLabels[op.op] ?? op.op) + (detail ? " · " + detail : "");
+}
+
+async function openReturn(submission, receipt) {
+  const version = ++returnViewVersion;
+  const panel = $("returned-review");
+  panel.hidden = false;
+  panel.replaceChildren(element("p", "イシュー #" + receipt.issue + " を読み込み中です。"));
+  try {
+    const githubPath = new URL(issuePage(receipt.issue)).pathname;
+    const response = await fetch("https://api.github.com/repos" + githubPath, {cache: "no-store"});
+    if (!response.ok) throw new Error("GitHubからイシューを読み込めませんでした。");
+    const {body} = await response.json();
+    if (version === returnViewVersion) await showReturn(submission, receipt, body, version);
+  } catch (error) {
+    if (version !== returnViewVersion) return;
+    const pasted = element("textarea");
+    pasted.setAttribute("aria-label", "元のイシュー本文");
+    pasted.rows = 5;
+    const link = element("a", "GitHubで元のイシューを開く");
+    link.href = issuePage(receipt.issue);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const status = element("p", error.message);
+    panel.replaceChildren(status, link, element("p", "イシュー本文をコピーして貼り付けてください。"), pasted,
+      button("読み込む", async () => {
+        try { await showReturn(submission, receipt, pasted.value, version); }
+        catch (error) { status.textContent = error.message; }
+      }));
+  }
+}
+
+async function showReturn(submission, receipt, body, version) {
+  const checksum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
+  if (Array.from(checksum, value => value.toString(16).padStart(2, "0")).join("") !== receipt.body_digest) {
+    throw new Error("元のイシュー本文が取り込み時と一致しません。");
+  }
+  const original = JSON.parse(body.match(/^\s*```json\s+([\s\S]*?)\s*```\s*$/)?.[1] ?? "null");
+  if (original?.submission !== submission) throw new Error("提出IDが一致しません。");
+  const latest = await fetchIndex();
+  const current = latest.submission_receipts?.[submission];
+  if (JSON.stringify(current) !== JSON.stringify(receipt)) throw new Error("差し戻しが更新されました。一覧から開き直してください。");
+  index = latest;
+  renderReturnedIssues();
+  const pending = receipt.returned.filter(item => !item.child);
+  const snapshots = await Promise.all(pending.map(async item => {
+    const entry = latest.documents.find(doc => doc.number === item.doc);
+    const doc = entry && entry.state !== "excluded" ? await loadDoc(item.doc) : null;
+    return {item, doc, operations: original.operations.map((op, i) => ({op, i})).filter(({op}) => op.doc === item.doc)};
+  }));
+  if (version !== returnViewVersion) return;
+
+  const panel = $("returned-review");
+  const controls = snapshots.map(({item, doc, operations}) => {
+    const group = element("fieldset");
+    group.append(element("legend", "文書 " + displayNumber(item.doc)));
+    const match = item.reason.match(/sentence (\d+):/);
+    const reason = returnedReasons[item.reason.split(": ").at(-1)] ?? item.reason;
+    group.append(element("p", (match ? "文 " + match[1] + " · " : "") + reason));
+    const action = element("select");
+    for (const [value, text] of [["", "処理を選ぶ"], ["apply", "修正して再提出"], ["drop", "最新版を維持して解決"]]) {
+      const option = element("option", text);
+      option.value = value;
+      if (value === "apply" && !doc) option.disabled = true;
+      action.append(option);
+    }
+    action.setAttribute("aria-label", "文書 " + displayNumber(item.doc) + " の処理");
+    group.append(action);
+    const bySentence = Map.groupBy ? Map.groupBy(operations, ({op}) => op.sentence) :
+      operations.reduce((map, entry) => map.set(entry.op.sentence, [...(map.get(entry.op.sentence) ?? []), entry]), new Map());
+    const rows = [];
+    for (const [sentence, list] of bySentence) {
+      const row = doc?.sentences.find(row => row.number === sentence && row.status !== "excluded");
+      const safe = doc?.revision === item.revision && list.every(({i, op}) =>
+        item.replay.includes(i) && !op.private_comment && !op.override_ranges);
+      const box = element("div", undefined, "return-operation");
+      box.append(element("strong", (sentence === undefined ? "文書全体" : "文 " + sentence) +
+        (safe ? " · 適用可能" : " · 要確認")));
+      if (row?.text) {
+        box.append(element("p", row.text));
+        if (row.units?.length) box.append(element("p", "現在 · " + printUnits(row.units)));
+      }
+      for (const {op} of list) box.append(element("p", "提出 · " + returnProposal(op, row)));
+      if (safe) {
+        rows.push(() => list.map(({op}) => op));
+      } else {
+        const choice = element("select");
+        const options = [["", "解決方法を選ぶ"], ["keep", "現在の状態を維持"]];
+        const span = doc?.state === "detail" && row?.detail?.length === 1 ? row.detail[0].span : null;
+        const surface = span ? [...row.text].slice(...span).join("") : row?.text;
+        const currentUnits = span ? row.units?.filter(unit => unit.start >= span[0] && unit.end <= span[1]) : row?.units;
+        if (surface && (doc.state !== "detail" || span) && !row.status.startsWith("skip_")) {
+          options.push(["reading", "現在の区切りと読みを修正"]);
+        }
+        if (doc) options.push(["edit", "操作を編集（JSON）"]);
+        for (const [value, text] of options) {
+          const option = element("option", text);
+          option.value = value;
+          choice.append(option);
+        }
+        choice.setAttribute("aria-label", "競合の解決方法");
+        const editor = element("textarea");
+        editor.hidden = true;
+        editor.rows = 4;
+        editor.setAttribute("aria-label", "再提出する編集内容");
+        const drafts = {};
+        let previousChoice;
+        choice.addEventListener("change", () => {
+          if (previousChoice) drafts[previousChoice] = editor.value;
+          previousChoice = choice.value;
+          editor.hidden = !["reading", "edit"].includes(choice.value);
+          editor.value = drafts[choice.value] ?? (choice.value === "reading"
+            ? printUnits(surfaceText(currentUnits ?? []) === surface ? currentUnits : [{surface}])
+            : JSON.stringify(list.map(({op}) => op), null, 2));
+        });
+        box.append(choice, editor);
+        rows.push(() => {
+          if (choice.value === "keep") return [];
+          if (choice.value === "reading") {
+            const units = parseUnits(editor.value);
+            if (surfaceText(units) !== surface) throw new Error("文 " + sentence + " の表記が原文と一致しません。");
+            return [span ? {op: "replace_range", doc: item.doc, sentence, span, units}
+              : {op: "replace_units", doc: item.doc, sentence, units}];
+          }
+          if (choice.value === "edit") {
+            const edited = JSON.parse(editor.value);
+            if (!Array.isArray(edited) || edited.some(op => op?.doc !== item.doc || op.sentence !== sentence)) {
+              throw new Error("編集した操作の文書番号と文番号を確認してください。");
+            }
+            return edited;
+          }
+          throw new Error("文書 " + displayNumber(item.doc) + " の競合の解決方法を選んでください。");
+        });
+      }
+      group.append(box);
+    }
+    return {item, doc, group, action, rows};
+  });
+
+  const status = element("p");
+  status.setAttribute("role", "alert");
+  const prepare = button("差し戻し分のイシューを準備", async () => {
+    try {
+      if (!sessionStore?.writable) throw new Error("このタブはプレビュー専用です。");
+      const latest = await fetchIndex();
+      if (JSON.stringify(latest.submission_receipts?.[submission]) !== JSON.stringify(receipt)) {
+        throw new Error("差し戻しが更新されました。一覧から開き直してください。");
+      }
+      const operations = [], docs = [], dropped = [];
+      for (const {item, doc, action, rows} of controls) {
+        if (!action.value) continue;
+        if (reserved(item.doc)) throw new Error("文書 " + displayNumber(item.doc) + " は別の作業で確保中です。");
+        if (action.value === "drop") {
+          dropped.push(item.doc);
+          continue;
+        }
+        if (latest.documents.find(entry => entry.number === item.doc)?.revision !== doc.revision) {
+          throw new Error("文書 " + displayNumber(item.doc) + " が更新されました。一覧から開き直してください。");
+        }
+        const edits = rows.flatMap(get => get());
+        if (!edits.length) throw new Error("再提出する編集がありません。「最新版を維持して解決」を選べます。");
+        operations.push(...edits);
+        docs.push({number: item.doc, revision: doc.revision});
+      }
+      if (!docs.length && !dropped.length) throw new Error("処理する文書を選んでください。");
+      const payload = {format: original.format, submission: crypto.randomUUID(), return_of: submission,
+        revisions: Object.fromEntries(docs.map(item => [item.number, item.revision])), operations};
+      if (dropped.length) payload.drop_returned = dropped;
+      if (original.dictionary_review && docs.length) payload.dictionary_review = original.dictionary_review;
+      const session = {id: crypto.randomUUID(), phase: "prepared", payload, privateNotes: {}, docs,
+        edits: [], editors: []};
+      if (!writeSessions([...sessions, session])) return;
+      index = latest;
+      panel.hidden = true;
+      await draw();
+      showPreparedIssue(session, true);
+    } catch (error) { status.textContent = error.message; }
+  });
+  panel.replaceChildren(element("h3", "イシュー #" + receipt.issue),
+    element("p", "処理を選んだ文書だけを再提出します。辞書候補は、再提出した文書で確認できる判断を引き継ぎます。"),
+    ...controls.map(({group}) => group), status, prepare, button("閉じる", () => { panel.hidden = true; }));
+}
+
 async function fetchIndex() {
   const response = await fetch("index.json", {cache: "no-cache"});
   if (!response.ok) throw new Error("文書一覧を読み込めませんでした。");
@@ -2070,15 +2302,16 @@ function applySubmissionReceipts() {
 }
 
 async function refreshSubmissions() {
-  if (refreshingSubmissions || document.hidden ||
-      !sessions.some(session => session.phase === "submitted")) return;
+  if (refreshingSubmissions || document.hidden || !index) return;
   refreshingSubmissions = true;
   try {
     const latest = await fetchIndex();
-    if (!sessions.some(session => session.phase === "submitted" &&
-        latest.submission_receipts?.[session.payload.submission])) return;
+    if (JSON.stringify(index.submission_receipts) === JSON.stringify(latest.submission_receipts) &&
+        !sessions.some(session => session.phase === "submitted" &&
+          latest.submission_receipts?.[session.payload.submission])) return;
     index = latest;
-    if (applySubmissionReceipts() || !sessionStore.writable) await draw();
+    applySubmissionReceipts();
+    await draw();
   } catch {
     // A failed fetch leaves the lock in place until a receipt can be loaded.
   } finally {
@@ -2283,7 +2516,9 @@ function showPreparedIssue(session, open = false) {
     $("private-notes").href = notesURL;
   }
   const history = payload.format === historyIssueFormat;
-  const title = history ? "辞書登録履歴の更新" : "読みコーパスの修正 · 文書 " + selectionDescription(session.docs);
+  const parentIssue = index.submission_receipts?.[payload.return_of]?.issue;
+  const title = history ? "辞書登録履歴の更新" : parentIssue ? "差し戻しの再提出 · #" + parentIssue
+    : "読みコーパスの修正 · 文書 " + selectionDescription(session.docs);
   const url = index.issue_url + "?" + new URLSearchParams({title});
   $("payload").value = "```json\n" + JSON.stringify(payload, null, 2) + "\n```";
   $("payload-box").hidden = false;

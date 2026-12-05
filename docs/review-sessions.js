@@ -31,7 +31,7 @@ export function reconcileSubmissions(sessions, receipts = {}) {
   const next = [];
   for (const session of sessions) {
     const receipt = session.phase === "submitted" ? receipts[session.payload.submission] : undefined;
-    if (receipt?.status === "applied") continue;
+    if (["applied", "returned"].includes(receipt?.status)) continue;
     next.push(receipt?.status === "rejected" ? {...session, phase: "rejected", receipt} : session);
   }
   return next.length !== sessions.length || next.some((item, i) => item !== sessions[i]) ? next : sessions;
@@ -39,9 +39,9 @@ export function reconcileSubmissions(sessions, receipts = {}) {
 
 export function submissionReservation(sessions, index, number, activeId) {
   return sessions.find(session => session.id !== activeId && session.phase !== "rejected" &&
-    session.docs.some(doc => doc.number === number &&
+    (session.payload?.drop_returned?.includes(number) || session.docs.some(doc => doc.number === number &&
       (session.phase !== "prepared" || index.documents.some(current =>
-        current.number === number && current.revision === doc.revision))));
+        current.number === number && current.revision === doc.revision)))));
 }
 
 export function staleDocuments(session, index) {
