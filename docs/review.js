@@ -2,7 +2,7 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=dictionary-reading-cues";
+  submissionReservation} from "./review-sessions.js?v=default-reading-additions";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -687,7 +687,7 @@ function votedDictionaryBadge(entry, editing) {
   info.append(summary);
   if (addition) {
     info.append(element("p", addition.source ? "原文の読み · " + addition.source :
-      "付与された読み · " + hiragana(entry.reading) + "（登録するには候補をオンにします）"));
+      "付与された読み · " + hiragana(entry.reading)));
     const existing = addition.existing.map(({reading, pos}) =>
       reading + "（" + pos.filter(part => part !== "*").join("・") + "）");
     info.append(element("p", "既存の辞書項目 · " + (existing.join("、") || "なし")));
