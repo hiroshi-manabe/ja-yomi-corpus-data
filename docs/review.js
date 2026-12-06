@@ -46,6 +46,8 @@ let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
 let searchPage = 0, searchVersion = 0, searchTimer, composingQuery = false;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
 let renderedDocuments = new Map();
+let activeDictionaryPairs = new Set();
+const dictionaryRefreshers = new WeakMap();
 const showAllDocuments = new Set();
 const showFullDetailDocuments = new Set();
 const showFullSearchDocuments = new Set();
@@ -651,6 +653,21 @@ function dictionaryKey(entry) {
   return JSON.stringify([entry.lemma, entry.reading]);
 }
 
+function dictionaryProposal(entry) {
+  const key = candidateKey(entry);
+  const decision = activeSession?.dictionaryDecisions?.[key] ?? selectedDictionaryVotes.get(key);
+  return decision ? decision.proposal : entry.decision?.proposal;
+}
+
+function registrationForm(entry) {
+  const proposal = entry.kind === "candidate" ? dictionaryProposal(entry) : entry;
+  return {lemma: proposal?.lemma ?? entry.surface, reading: proposal?.reading ?? entry.reading};
+}
+
+function alreadyRegistered(entry, pairs = activeDictionaryPairs) {
+  return pairs.has(dictionaryKey(registrationForm(entry)));
+}
+
 function dictionaryBadge(entry, text, editing) {
   if (entry.kind !== "proposed" || !editing || mode !== "in-progress") return element("span", text);
   const key = dictionaryKey(entry);
@@ -675,7 +692,7 @@ function votedDictionaryBadge(entry, editing) {
   const decision = activeSession?.dictionaryDecisions?.[key] ?? vote;
   const defaultEnabled = decision?.enabled ?? false;
   const enabled = activeSession?.dictionaryOverrides?.[key] ?? defaultEnabled;
-  const proposal = decision ? decision.proposal : entry.decision.proposal;
+  const proposal = dictionaryProposal(entry);
   const surface = proposal?.lemma ?? entry.surface;
   const reading = proposal?.reading ?? entry.reading;
   const addition = entry.reading_addition;
@@ -732,6 +749,11 @@ function dictionaryNotes(entries, editing, splitSelected = () => false) {
   const candidates = new Map(), registrations = new Map(), matches = new Map();
   for (const entry of entries ?? []) {
     if (entry.kind === "candidate" || entry.kind === "proposed") {
+      if (alreadyRegistered(entry)) {
+        const form = registrationForm(entry);
+        registrations.set(dictionaryKey(form), {...entry, ...form});
+        continue;
+      }
       const key = entry.kind === "candidate" ? candidateKey(entry) : dictionaryKey(entry);
       const previous = candidates.get(key);
       if (!previous || (entry.kind === "candidate" && previous.kind === "proposed") ||
@@ -1842,9 +1864,11 @@ function renderDocument(doc) {
       section.append(placeholder);
       continue;
     }
-    const dictionary = dictionaryNotes(detail ? sentence.dictionary?.filter(entry =>
-      entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary, annotationEditing,
+    const dictionaryEntries = detail ? sentence.dictionary?.filter(entry =>
+      entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary;
+    const showDictionary = () => dictionaryNotes(dictionaryEntries, annotationEditing,
       entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
+    let dictionary = showDictionary();
     const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
@@ -1912,7 +1936,16 @@ function renderDocument(doc) {
     }
     row.append(...renderReadingFootnotes(sentence, text,
       footnotes.concat(knownNameFootnotes(sentence, text), savedSearchFootnotes(sentence, text))));
-    if (dictionary) row.append(dictionary);
+    if (dictionary) {
+      row.append(dictionary);
+      const candidates = dictionaryEntries.filter(entry => ["candidate", "proposed"].includes(entry.kind));
+      if (candidates.length) dictionaryRefreshers.set(row, previous => {
+        if (!candidates.some(entry => alreadyRegistered(entry, previous) !== alreadyRegistered(entry))) return;
+        const updated = showDictionary();
+        dictionary.replaceWith(updated);
+        dictionary = updated;
+      });
+    }
     if (detailTarget) {
       const scope = doc.number + ":" + sentence.number;
       const commenting = Boolean(edits.get(scope + ":review-comment")?.comment);
@@ -2395,6 +2428,13 @@ async function fetchIndex() {
   const response = await fetch("index.json", {cache: "no-cache"});
   if (!response.ok) throw new Error("文書一覧を読み込めませんでした。");
   latestRevisions = await response.json();
+  const previous = activeDictionaryPairs;
+  activeDictionaryPairs = new Set((latestRevisions.dictionary_history ?? [])
+    .filter(entry => !entry.disabled && entry.events?.some(({action}) => action === "registered" || action === "enabled"))
+    .map(entry => candidateKey(entry)));
+  if (previous.size !== activeDictionaryPairs.size || [...previous].some(key => !activeDictionaryPairs.has(key))) {
+    for (const row of reader.querySelectorAll(".sentence")) dictionaryRefreshers.get(row)?.(previous);
+  }
   return latestRevisions;
 }
 
@@ -2419,8 +2459,11 @@ async function refreshSubmissions() {
   refreshingSubmissions = true;
   try {
     const latest = await fetchIndex();
-    if (renderRevisionNotice()) {
+    if (renderRevisionNotice() || activeSession) {
+      const receiptsChanged = JSON.stringify(index.submission_receipts) !== JSON.stringify(latest.submission_receipts);
+      index = {...index, submission_receipts: latest.submission_receipts, dictionary_history: latest.dictionary_history};
       if (applySubmissionReceipts(latest.submission_receipts)) renderSavedSessions();
+      if (receiptsChanged) renderReturnedIssues();
       return;
     }
     if (JSON.stringify(index.submission_receipts) === JSON.stringify(latest.submission_receipts) &&
@@ -2552,7 +2595,7 @@ async function prepareIssue(event) {
     }
     const bulk = submitted.filter(doc => doc.state === "bulk");
     const candidateKeys = new Set(bulk.flatMap(doc => doc.sentences.flatMap(row =>
-      (row.dictionary ?? []).filter(entry => entry.kind === "proposed").map(dictionaryKey))));
+      (row.dictionary ?? []).filter(entry => entry.kind === "proposed" && !alreadyRegistered(entry)).map(dictionaryKey))));
     const operations = [], layoutReadings = [], dictionaryJoins = new Map();
     const replacements = new Map([...edits.values()].filter(op => op.op === "replace_units")
       .map(op => [op.doc + ":" + op.sentence, []]));
@@ -2606,7 +2649,7 @@ async function prepareIssue(event) {
       const documentAction = edits.get(doc.number + ":0:scope")?.op;
       const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
       return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction) &&
-        !splitWithdrawsCandidate(doc, row, entry);
+        !splitWithdrawsCandidate(doc, row, entry) && !alreadyRegistered(entry);
     });
     const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
     await checkRequiredRuby(submission.payload);
