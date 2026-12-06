@@ -2,7 +2,7 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=dictionary-candidate-splits";
+  submissionReservation} from "./review-sessions.js?v=kana-number-recovery";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1158,7 +1158,8 @@ function setBoundaryJoinToggle(control, joined) {
 function readingSplits(unit, state) {
   return (unit.split_suggestions ?? []).flatMap(({units: parts, kind, required}, choice) =>
     (!["kana_boundary", "dictionary_candidate"].includes(kind) || state === "bulk") &&
-    parts.map(part => part.reading).join("") === unit.reading ? [{parts, choice, required, kind}] : []);
+    (kind === "missing_kana_number" ? missingRequiredRuby(unit) :
+      parts.map(part => part.reading).join("") === unit.reading) ? [{parts, choice, required, kind}] : []);
 }
 
 function splitWithdrawsCandidate(doc, row, entry) {
@@ -1177,7 +1178,8 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
   const split = decision?.op === "split_reading" && options.find(option => option.choice === decision.choice);
   function marker(option, selected, cut) {
     const mark = selected ? "/" : option.required && !decision ? "?" : "=";
-    const description = option.parts.map(part => part.surface + "（" + hiragana(part.reading) + "）").join("｜");
+    const description = option.parts.map(part => part.reading ?
+      part.surface + "（" + hiragana(part.reading) + "）" : part.surface).join("｜");
     const label = (mark === "?" ? "要確認 · " : "") +
       (option.kind === "dictionary_candidate" ? "辞書候補の分割 · " : "区切りを切り替え · ") + description;
     if (!canToggle) {
@@ -1215,7 +1217,8 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     if (i) fragment.append(marker(split, true, start - unit.start));
     const end = start + [...part.surface].length;
     fragment.append(renderUnit(doc, sentence, {...part, start, end, target: Boolean(part.ruby?.length),
-      ruby: part.ruby ?? [], choices: part.choices ?? [], changes: ["Boundary correction"], review: unit.review,
+      ruby: part.ruby ?? [], choices: part.choices ?? [], changes: ["Boundary correction"],
+      review: split.kind === "missing_kana_number" ? [] : unit.review,
       layout: {split: unit.start, choice: split.choice}}, editing, footnotes));
     start = end;
   }

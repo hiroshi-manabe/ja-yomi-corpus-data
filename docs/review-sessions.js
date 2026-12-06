@@ -90,6 +90,12 @@ export function firstMissingRuby(doc, operations) {
         if (op.op === "clear" || op.reading || unit?.choices?.some(choice => choice.reading === null)) missing.delete(op.span[0]);
         else if (unit?.target) missing.set(unit.start, unit);
       }
+      if (op.op === "split_reading") {
+        const unit = spanUnit(base, op.span);
+        const option = unit?.split_suggestions?.[op.choice];
+        if (option?.kind === "missing_kana_number" && missingRequiredRuby(unit) &&
+            option.units.every(part => !missingRequiredRuby(part))) missing.delete(unit.start);
+      }
       if (op.op === "replace_units" || op.op === "replace_range") {
         let start = op.span?.[0] ?? 0;
         const end = op.span?.[1] ?? Infinity;
