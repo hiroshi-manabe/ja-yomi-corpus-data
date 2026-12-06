@@ -1041,7 +1041,9 @@ function renderReadingFootnotes(sentence, text, notes) {
     const superscript = element("sup", undefined, "reading-source-mark");
     superscript.append(link);
     const anchor = group.anchor?.closest("ruby") ?? group.anchor;
-    if (anchor) (lastMarker.get(anchor) ?? anchor).after(superscript);
+    if (lastMarker.has(anchor)) lastMarker.get(anchor).after(superscript);
+    else if (anchor?.matches(".unit")) anchor.append(superscript);
+    else if (anchor) anchor.after(superscript);
     else text.append(superscript);
     if (anchor) lastMarker.set(anchor, superscript);
   }
