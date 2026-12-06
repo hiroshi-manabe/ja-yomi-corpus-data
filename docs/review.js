@@ -975,9 +975,8 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   }
   appendSurface(box, end, chars.length);
   const evidence = unit.web_evidence;
-  if (evidence && control.displayed === evidence.reading) {
-    footnotes.push({...evidence, anchor: box.lastElementChild, span: [unit.start, unit.end], repeatReading: evidence.reading});
-  } else if (!control.cleared && unit.review.length && control.displayed === unit.reading &&
+  if (!(evidence && control.displayed === evidence.reading) &&
+      !control.cleared && unit.review.length && control.displayed === unit.reading &&
       index.unconfirmed_reading_searches?.[sentence.number]?.some(([start, end]) => start === unit.start && end === unit.end)) {
     footnotes.push({anchor: box.lastElementChild, span: [unit.start, unit.end], repeatReading: unit.reading,
       note_ja: unit.reading ? "検索で読みを確認できなかったため、暫定です。" : "検索で読みを確認できませんでした。"});
@@ -1051,15 +1050,28 @@ function knownNameFootnotes(sentence, text) {
 }
 
 function savedSearchFootnotes(sentence, text) {
-  if (!sentence.search_evidence?.length) return [];
+  const originalUnits = sentence.units ?? [];
+  const notes = (sentence.search_evidence ?? []).concat(originalUnits.filter(unit => unit.web_evidence)
+    .map(unit => ({...unit.web_evidence, span: [unit.start, unit.end]})));
+  if (!notes.length) return [];
   const boxes = [...text.querySelectorAll(".unit")].filter(box => box.reviewUnit);
-  return sentence.search_evidence.flatMap(note => {
-    const [start, end] = note.match_span ?? note.span;
-    const covered = boxes.filter(({reviewUnit: unit}) => unit.start < end && start < unit.end);
-    if (covered[0]?.reviewUnit.start !== start || covered.at(-1)?.reviewUnit.end !== end) return [];
+  const covering = ([start, end]) => boxes.filter(({reviewUnit: unit}) => unit.start < end && start < unit.end);
+  return notes.flatMap(note => {
+    const direct = covering(note.span);
+    const exact = direct[0]?.reviewUnit.start === note.span[0] && direct.at(-1)?.reviewUnit.end === note.span[1];
+    const covered = exact ? direct : covering(note.match_span ?? note.span);
+    if (!covered.length) return [];
+    let expected = note.reading;
+    if (!exact) {
+      const start = covered[0].reviewUnit.start;
+      const end = covered.at(-1).reviewUnit.end;
+      const original = originalUnits.filter(unit => unit.start < end && start < unit.end);
+      if (original[0]?.start !== start || original.at(-1)?.end !== end ||
+          original.some(unit => unit.target && unit.reading == null)) return [];
+      expected = original.map(unit => unit.reading ?? "").join("");
+    }
     const readings = covered.map(box => box.reviewUnit.target ? box.displayedReading : box.reviewUnit.reading ?? "");
-    if (readings.some(reading => reading == null) ||
-        readings.join("") !== (note.match_reading ?? note.reading)) return [];
+    if (readings.some(reading => reading == null) || readings.join("") !== expected) return [];
     return [{...note, anchor: covered.find(box => box.reviewUnit.end >= note.span[1]),
       repeatReading: note.reading}];
   });
