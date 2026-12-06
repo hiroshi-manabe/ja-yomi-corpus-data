@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=dictionary-reading-cues">
-  <script type="module" src="review.js?v=kana-number-recovery"></script>
+  <link rel="stylesheet" href="style.css?v=queued-dictionary-merges">
+  <script type="module" src="review.js?v=queued-dictionary-merges"></script>
 </head>
 <body>
   <header class="masthead">
@@ -87,6 +87,10 @@
         <p id="review-phase"></p>
         <p id="status" role="status">文書一覧を読み込み中です。</p>
         <p id="replay-notice" role="status" hidden></p>
+        <div id="revision-notice" role="status" hidden>
+          <span id="revision-notice-text"></span>
+          <button id="reload-revision" type="button">再読み込み</button>
+        </div>
         <p id="session-notice" role="alert" hidden></p>
       </div>
       <div class="actions">

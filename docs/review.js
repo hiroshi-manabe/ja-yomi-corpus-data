@@ -52,7 +52,7 @@ const showFullSearchDocuments = new Set();
 let sessionStore, sessions = [], activeSession, preparedId, pendingNavigation, positionTimer, reviewLoaded = false;
 let selectedDictionaryVotes = new Map();
 let historyOpen = false, historyPreparing = false, issuePreparing = false;
-let issueVisit, refreshingSubmissions = false;
+let issueVisit, refreshingSubmissions = false, latestRevisions;
 const issueVisitKey = escapedKey + "-issue-visit:" + new URL("./", import.meta.url).pathname;
 const historyIssueFormat = "ja-yomi-dictionary-history-issue-v1";
 
@@ -304,7 +304,19 @@ function selectionDescription(docs) {
   return ranges.map(([start, end]) => start === end ? String(start) : start + "–" + end).join("、");
 }
 
+function renderRevisionNotice() {
+  const changed = activeSession && latestRevisions ? staleDocuments(activeSession, latestRevisions) : [];
+  $("revision-notice").hidden = !changed.length;
+  if (changed.length) {
+    const text = "文書 " +
+      selectionDescription(changed.map(number => ({number}))) + " が更新されました。";
+    if ($("revision-notice-text").textContent !== text) $("revision-notice-text").textContent = text;
+  }
+  return changed.length > 0;
+}
+
 function renderWorkControls() {
+  renderRevisionNotice();
   const stale = activeSession ? staleDocuments(activeSession, index) : [];
   const eligible = activeEntries().filter(doc => selected.has(doc.number) && doc.state !== "excluded");
   const overlap = !showSearch && !activeSession && eligible.some(doc => reserved(doc.number));
@@ -2376,7 +2388,8 @@ async function showReturn(submission, receipt, body, version) {
 async function fetchIndex() {
   const response = await fetch("index.json", {cache: "no-cache"});
   if (!response.ok) throw new Error("文書一覧を読み込めませんでした。");
-  return response.json();
+  latestRevisions = await response.json();
+  return latestRevisions;
 }
 
 function clearPreparedIssue() {
@@ -2389,9 +2402,9 @@ function clearPreparedIssue() {
   $("issue-link").removeAttribute("href");
 }
 
-function applySubmissionReceipts() {
+function applySubmissionReceipts(receipts = index.submission_receipts) {
   if (!sessionStore?.writable) return false;
-  const next = reconcileSubmissions(sessions, index.submission_receipts);
+  const next = reconcileSubmissions(sessions, receipts);
   return next !== sessions && writeSessions(next);
 }
 
@@ -2400,6 +2413,10 @@ async function refreshSubmissions() {
   refreshingSubmissions = true;
   try {
     const latest = await fetchIndex();
+    if (renderRevisionNotice()) {
+      if (applySubmissionReceipts(latest.submission_receipts)) renderSavedSessions();
+      return;
+    }
     if (JSON.stringify(index.submission_receipts) === JSON.stringify(latest.submission_receipts) &&
         !sessions.some(session => session.phase === "submitted" &&
           latest.submission_receipts?.[session.payload.submission])) return;
@@ -2488,8 +2505,13 @@ async function prepareIssue(event) {
   notice();
   renderWorkControls();
   try {
-    index = await fetchIndex();
+    const latest = await fetchIndex();
     if (activeSession?.id !== session.id) return;
+    if (renderRevisionNotice()) {
+      $("revision-notice").scrollIntoView({block: "nearest"});
+      return;
+    }
+    index = latest;
     if (!canEdit()) {
       await draw();
       if (!canEdit() || activeSession?.id !== session.id || !activeSession.docs.length ||
@@ -2884,6 +2906,9 @@ function configure() {
     if (choice === "pause" && leaveWork("paused") || choice === "discard" && leaveWork("discarded")) action?.();
   });
   for (const id of ["submit", "submit-bottom"]) $(id).addEventListener("click", prepareIssue);
+  $("reload-revision").addEventListener("click", () => {
+    if (rememberWork(readingPosition())) window.location.reload();
+  });
   $("copy-payload").addEventListener("click", copyIssueText);
   $("issue-link").addEventListener("click", () => {
     const session = currentPreparedIssue();
