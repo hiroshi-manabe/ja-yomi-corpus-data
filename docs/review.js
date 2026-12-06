@@ -734,7 +734,10 @@ function dictionaryNotes(entries, editing, splitSelected = () => false) {
     if (entry.kind === "candidate" || entry.kind === "proposed") {
       const key = entry.kind === "candidate" ? candidateKey(entry) : dictionaryKey(entry);
       const previous = candidates.get(key);
-      if (!previous || (entry.kind === "candidate" && previous.kind === "proposed")) candidates.set(key, entry);
+      if (!previous || (entry.kind === "candidate" && previous.kind === "proposed") ||
+          (entry.kind === previous.kind && splitSelected(previous) && !splitSelected(entry))) {
+        candidates.set(key, entry);
+      }
     } else if (entry.kind === "registered" && (entry.review_registered || entry.lemma ||
         index.dictionary_history?.some(item =>
           item.surface === entry.surface && item.reading === entry.reading &&
@@ -1171,7 +1174,7 @@ function setBoundaryJoinToggle(control, joined) {
 
 function readingSplits(unit, state) {
   return (unit.split_suggestions ?? []).flatMap(({units: parts, kind, required}, choice) =>
-    (!["kana_boundary", "dictionary_candidate"].includes(kind) || state === "bulk") &&
+    (!["kana_boundary", "dictionary_candidate", "document_candidate"].includes(kind) || state === "bulk") &&
     (kind === "missing_kana_number" ? missingRequiredRuby(unit) :
       parts.map(part => part.reading).join("") === unit.reading) ? [{parts, choice, required, kind}] : []);
 }
@@ -1195,7 +1198,8 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     const description = option.parts.map(part => part.reading ?
       part.surface + "（" + hiragana(part.reading) + "）" : part.surface).join("｜");
     const label = (mark === "?" ? "要確認 · " : "") +
-      (option.kind === "dictionary_candidate" ? "辞書候補の分割 · " : "区切りを切り替え · ") + description;
+      (["dictionary_candidate", "document_candidate"].includes(option.kind)
+        ? "辞書候補の分割 · " : "区切りを切り替え · ") + description;
     if (!canToggle) {
       const node = element("span", mark, "tentative-separator");
       node.title = label;
@@ -1230,7 +1234,7 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
   for (const [i, part] of split.parts.entries()) {
     if (i) fragment.append(marker(split, true, start - unit.start));
     const end = start + [...part.surface].length;
-    fragment.append(renderUnit(doc, sentence, {...part, start, end, target: Boolean(part.ruby?.length),
+    fragment.append(renderUnit(doc, sentence, {...part, start, end, target: part.target ?? Boolean(part.ruby?.length),
       ruby: part.ruby ?? [], choices: part.choices ?? [], changes: ["Boundary correction"],
       review: split.kind === "missing_kana_number" ? [] : unit.review,
       layout: {split: unit.start, choice: split.choice}}, editing, footnotes));
