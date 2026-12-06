@@ -1050,6 +1050,21 @@ function knownNameFootnotes(sentence, text) {
   });
 }
 
+function savedSearchFootnotes(sentence, text) {
+  if (!sentence.search_evidence?.length) return [];
+  const boxes = [...text.querySelectorAll(".unit")].filter(box => box.reviewUnit);
+  return sentence.search_evidence.flatMap(note => {
+    const [start, end] = note.match_span ?? note.span;
+    const covered = boxes.filter(({reviewUnit: unit}) => unit.start < end && start < unit.end);
+    if (covered[0]?.reviewUnit.start !== start || covered.at(-1)?.reviewUnit.end !== end) return [];
+    const readings = covered.map(box => box.reviewUnit.target ? box.displayedReading : box.reviewUnit.reading ?? "");
+    if (readings.some(reading => reading == null) ||
+        readings.join("") !== (note.match_reading ?? note.reading)) return [];
+    return [{...note, anchor: covered.find(box => box.reviewUnit.end >= note.span[1]),
+      repeatReading: note.reading}];
+  });
+}
+
 function readingLinkURL(value) {
   if (!/^https?:\/\//i.test(value)) return null;
   try {
@@ -1783,7 +1798,7 @@ function renderDocument(doc) {
       entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary, annotationEditing);
     const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
-      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length ||
+      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
       sentence.highlightedSpaces.size || sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
         unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || unit.web_evidence ||
@@ -1846,7 +1861,8 @@ function renderDocument(doc) {
     for (const item of detailedSearch) {
       footnotes.push({...item, anchor: detailSearchAnchors.get(item.span[1])});
     }
-    row.append(...renderReadingFootnotes(sentence, text, footnotes.concat(knownNameFootnotes(sentence, text))));
+    row.append(...renderReadingFootnotes(sentence, text,
+      footnotes.concat(knownNameFootnotes(sentence, text), savedSearchFootnotes(sentence, text))));
     if (dictionary) row.append(dictionary);
     if (detailTarget) {
       const scope = doc.number + ":" + sentence.number;
