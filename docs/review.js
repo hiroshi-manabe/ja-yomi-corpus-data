@@ -131,13 +131,15 @@ function groupText(text, originalOffset, {highlightedSpaces, hiraganaLookalikes}
   return fragment;
 }
 
-function readingConventionMatches(text) {
+function readingConventionMatches(text, units = []) {
   const points = [];
   for (const match of text.matchAll(readingConventionPattern)) {
     const word = match.groups.pour ? "注ぐ" : match[0];
     if (word === "生花" && !/池坊/u.test(text) && !/^生花(?:正風体|新風体)/u.test(text.slice(match.index))) continue;
     const start = [...text.slice(0, match.index)].length;
-    points.push({word, start, end: start + [...match[0]].length});
+    const end = start + [...match[0]].length;
+    if (match.groups.pour && !units.some(unit => unit.start === start && unit.end >= end)) continue;
+    points.push({word, start, end});
   }
   return points;
 }
@@ -1758,7 +1760,7 @@ function renderDocument(doc) {
     const detailSearchAnchors = new Map([...detailedSearch].map(item => item.span[1]).sort((a, b) => a - b)
       .map(end => [end, null]));
     const sentence = {...displayed, highlightedSpaces: japaneseSpaceOffsets(sourceText),
-      readingPoints: readingConventionMatches(sourceText), hiraganaLookalikes: hiraganaLookalikeOffsets(sourceText),
+      readingPoints: readingConventionMatches(sourceText, displayed.units), hiraganaLookalikes: hiraganaLookalikeOffsets(sourceText),
       detailSearchAnchors};
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
