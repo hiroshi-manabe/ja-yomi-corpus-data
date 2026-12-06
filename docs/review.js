@@ -2,7 +2,7 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=default-reading-additions";
+  submissionReservation} from "./review-sessions.js?v=dictionary-candidate-splits";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -716,7 +716,7 @@ function votedDictionaryBadge(entry, editing) {
   return [badge, info];
 }
 
-function dictionaryNotes(entries, editing) {
+function dictionaryNotes(entries, editing, splitSelected = () => false) {
   const candidates = new Map(), registrations = new Map(), matches = new Map();
   for (const entry of entries ?? []) {
     if (entry.kind === "candidate" || entry.kind === "proposed") {
@@ -737,7 +737,10 @@ function dictionaryNotes(entries, editing) {
   const notes = element("ul", undefined, "dictionary-notes");
   for (const entry of candidates.values()) {
     const item = element("li", undefined, "dictionary-candidate");
-    if (entry.kind === "candidate") {
+    if (splitSelected(entry)) {
+      item.append(element("span", "辞書候補 · " + entry.surface + "（" + hiragana(entry.reading) + "）",
+        "dictionary-vote-label cancelled"), element("span", "（分割を選択）"));
+    } else if (entry.kind === "candidate") {
       item.append(...votedDictionaryBadge(entry, editing));
     } else {
       item.classList.add("dictionary-proposed");
@@ -1154,8 +1157,13 @@ function setBoundaryJoinToggle(control, joined) {
 
 function readingSplits(unit, state) {
   return (unit.split_suggestions ?? []).flatMap(({units: parts, kind, required}, choice) =>
-    (kind !== "kana_boundary" || state === "bulk") &&
-    parts.map(part => part.reading).join("") === unit.reading ? [{parts, choice, required}] : []);
+    (!["kana_boundary", "dictionary_candidate"].includes(kind) || state === "bulk") &&
+    parts.map(part => part.reading).join("") === unit.reading ? [{parts, choice, required, kind}] : []);
+}
+
+function splitWithdrawsCandidate(doc, row, entry) {
+  const split = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":split");
+  return split?.op === "split_reading" && split.span[1] === entry.span[1];
 }
 
 function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
@@ -1167,16 +1175,17 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     edits.get(scope + ":scope")?.op !== "skip";
   const decision = canToggle ? edits.get(key) : null;
   const split = decision?.op === "split_reading" && options.find(option => option.choice === decision.choice);
-  function marker(option, selected) {
+  function marker(option, selected, cut) {
     const mark = selected ? "/" : option.required && !decision ? "?" : "=";
     const description = option.parts.map(part => part.surface + "（" + hiragana(part.reading) + "）").join("｜");
-    const label = (mark === "?" ? "要確認 · " : "") + "区切りを切り替え · " + description;
+    const label = (mark === "?" ? "要確認 · " : "") +
+      (option.kind === "dictionary_candidate" ? "辞書候補の分割 · " : "区切りを切り替え · ") + description;
     if (!canToggle) {
       const node = element("span", mark, "tentative-separator");
       node.title = label;
       return node;
     }
-    const focus = key + ":" + option.choice;
+    const focus = key + ":" + option.choice + ":" + cut;
     const node = button(mark, () => {
       const op = mark === "=" ? "split_reading" : option.required ? "keep_kana_boundary" : null;
       record(key, op ? {op, doc: doc.number, sentence: sentence.number,
@@ -1190,14 +1199,20 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     return node;
   }
   if (!split) {
-    const markers = options.map(option => ({cut: [...option.parts[0].surface].length, node: marker(option, false)}))
+    const markers = options.flatMap(option => {
+      let cut = 0;
+      return option.parts.slice(0, -1).map(part => {
+        cut += [...part.surface].length;
+        return {cut, node: marker(option, false, cut)};
+      });
+    })
       .sort((a, b) => a.cut - b.cut);
     return renderUnit(doc, sentence, {...unit, layout: {split: unit.start, choice: null}}, editing, footnotes, markers);
   }
   const fragment = document.createDocumentFragment();
   let start = unit.start;
   for (const [i, part] of split.parts.entries()) {
-    if (i) fragment.append(marker(split, true));
+    if (i) fragment.append(marker(split, true, start - unit.start));
     const end = start + [...part.surface].length;
     fragment.append(renderUnit(doc, sentence, {...part, start, end, target: Boolean(part.ruby?.length),
       ruby: part.ruby ?? [], choices: part.choices ?? [], changes: ["Boundary correction"], review: unit.review,
@@ -1807,7 +1822,8 @@ function renderDocument(doc) {
       continue;
     }
     const dictionary = dictionaryNotes(detail ? sentence.dictionary?.filter(entry =>
-      entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary, annotationEditing);
+      entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary, annotationEditing,
+      entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
     const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
@@ -2555,10 +2571,11 @@ async function prepareIssue(event) {
       }
     }
     operations.push(...dictionaryJoins.values(), ...layoutReadings);
-    const votes = dictionaryVotes(bulk, (doc, row) => {
+    const votes = dictionaryVotes(bulk, (doc, row, entry) => {
       const documentAction = edits.get(doc.number + ":0:scope")?.op;
       const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
-      return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction);
+      return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction) &&
+        !splitWithdrawsCandidate(doc, row, entry);
     });
     const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
     await checkRequiredRuby(submission.payload);

@@ -286,9 +286,9 @@ export function dictionaryVotes(docs, include = () => true) {
   const candidates = new Map();
   for (const doc of [...docs].sort((a, b) => a.number - b.number)) {
     for (const row of doc.sentences) {
-      if (row.status !== "draft" || doc.skipped || !include(doc, row)) continue;
+      if (row.status !== "draft" || doc.skipped) continue;
       for (const entry of row.dictionary ?? []) {
-        if (entry.kind !== "candidate") continue;
+        if (entry.kind !== "candidate" || !include(doc, row, entry)) continue;
         const key = candidateKey(entry);
         if (!candidates.has(key)) candidates.set(key, new Map());
         const votes = candidates.get(key);
