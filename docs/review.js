@@ -207,6 +207,11 @@ function firstReadingCue(doc, sentence, unit) {
   return index.first_reading_cues?.[`${doc.number}:${sentence.number}:${unit.start}`];
 }
 
+function readingOmissionCue(doc, sentence, unit) {
+  const cue = index.reading_omission_cues?.[`${doc.number}:${sentence.number}:${unit.start}:${unit.end}`];
+  return cue?.reading === unit.reading ? cue?.candidates : undefined;
+}
+
 function loadDoc(number) {
   const revision = index.documents.find(doc => doc.number === number)?.revision;
   const key = number + ":" + revision;
@@ -955,7 +960,8 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   const assigned = control.displayed && control.displayed === unit.reading;
   const mismatch = assigned && unit.dictionary_mismatch;
   const firstReading = assigned && firstReadingCue(doc, sentence, unit);
-  const readingCue = mismatch || firstReading;
+  const omission = assigned && readingOmissionCue(doc, sentence, unit);
+  const readingCue = mismatch || firstReading || omission;
   const pair = unit.start > 0 && !unit.rendaku_separate && control.choices.some(kana => kana && kana !== control.displayed && control.displayed &&
     kana.slice(1) === control.displayed.slice(1) &&
     voiceGroups.some(group => group.includes(kana[0]) && group.includes(control.displayed[0])));
@@ -971,6 +977,8 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     else rt.textContent = reading ? hiragana(reading) : omitted ? "∅" : "―";
     if (readingCue && i === 0) {
       const reasons = [];
+      if (omission) reasons.push("読みが1文字抜けている可能性があります。付与 " + hiragana(unit.reading) +
+        " → 辞書 " + omission.map(hiragana).join("、") + "？");
       if (mismatch) reasons.push("辞書にない読み · 付与 " + hiragana(unit.reading) +
         " · 辞書 " + mismatch.map(hiragana).join("、") + (firstReading ? "。" : ""));
       if (firstReading) {
@@ -985,6 +993,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
         toggle.setAttribute("aria-expanded", String(!note.hidden));
       }, unit.surface + "の読みの確認理由を表示");
       toggle.className = "dictionary-reading-toggle";
+      if (omission) toggle.classList.add("reading-omission-warning");
       toggle.setAttribute("aria-label", toggle.title);
       toggle.setAttribute("aria-expanded", "false");
       toggle.setAttribute("aria-controls", note.id);
@@ -1874,7 +1883,7 @@ function renderDocument(doc) {
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
       sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
-        unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || unit.web_evidence ||
+        unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
         alwaysHighlightReading(unit));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
