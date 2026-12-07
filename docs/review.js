@@ -1,8 +1,8 @@
-import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=required-ruby";
+import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compatibility-symbol-ruby";
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=reading-addition-toggle";
+  submissionReservation} from "./review-sessions.js?v=compatibility-symbol-ruby";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1774,7 +1774,10 @@ function editorView(doc, sentence) {
     } catch (error) { warning.textContent = error.message; }
   };
   field.addEventListener("keydown", event => {
-    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); accept(); }
+    // A composing Enter can still report key code 229 after composition ends.
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    accept();
   });
   const actions = element("div", undefined, "actions");
   actions.append(button("OK", accept), button("キャンセル", () => { editors.delete(key); rememberWork(); draw(); }),

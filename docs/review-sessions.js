@@ -1,4 +1,4 @@
-import {requiresReading} from "./syntax.js?v=required-ruby";
+import {requiresReading} from "./syntax.js?v=compatibility-symbol-ruby";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
