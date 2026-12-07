@@ -1,6 +1,7 @@
 const kana = /^[ァ-ヺー]+$/u;
 const anchor = /[ァ-ヺー]/gu;
-const bearing = /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏]/u;
+const bearing = /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏㎜㎡℃℉№]/u;
+const compatibilitySymbol = /([㎜㎡℃℉№])/u;
 
 export const katakana = value => value.normalize("NFKC").replace(/[ぁ-ゖ]/gu,
   character => String.fromCodePoint(character.codePointAt(0) + 0x60));
@@ -67,7 +68,8 @@ export function validReading(unit) {
   if (!unit.reading) return !requiresReading(unit.surface);
   const repetition = unit.surface.match(/^([ぁ-ゖァ-ヺｦ-ﾟー]+)×[2２]$/u);
   if (repetition && unit.reading === katakana(repetition[1]).repeat(2)) return true;
-  const written = katakana(unit.surface.replace(/[〜～ーｰ]+/gu, "ー"));
+  const written = unit.surface.replace(/[〜～ーｰ]+/gu, "ー").split(compatibilitySymbol)
+    .map((part, index) => index % 2 ? part : katakana(part)).join("");
   const letters = [...written];
   const memo = new Map();
   function match(i, j) {
