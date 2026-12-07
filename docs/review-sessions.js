@@ -288,6 +288,20 @@ export function candidateKey(entry) {
   return JSON.stringify([entry.surface, entry.reading]);
 }
 
+export function readingAdditionMatches(entry, edit) {
+  if (!entry.reading_addition || !edit) return true;
+  if (edit.op === "replace_units") {
+    const [start, end] = entry.span;
+    let cursor = 0;
+    return edit.units.some(unit => {
+      const offset = cursor;
+      cursor += [...unit.surface].length;
+      return offset === start && cursor === end && unit.surface === entry.surface && unit.reading === entry.reading;
+    });
+  }
+  return edit.op !== "clear" && edit.reading === entry.reading;
+}
+
 export function dictionaryVotes(docs, include = () => true) {
   const candidates = new Map();
   for (const doc of [...docs].sort((a, b) => a.number - b.number)) {

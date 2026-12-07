@@ -1,8 +1,8 @@
 import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=required-ruby";
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
-  openSessionStore, prepareSubmission, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=kana-number-recovery";
+  openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
+  submissionReservation} from "./review-sessions.js?v=reading-addition-toggle";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -826,10 +826,14 @@ function orderedReadingChoices(unit) {
   return ordered;
 }
 
-function readingChoice(doc, sentence, unit, indexAt) {
+function readingChoiceKeys(doc, sentence, unit) {
   const base = doc.number + ":" + sentence.number + ":" + unit.start;
   const key = base + (unit.layout ? ":" + JSON.stringify(unit.layout) : "");
-  const priorKey = unit.layout?.choice === null ? base : key;
+  return [key, unit.layout?.choice === null ? base : key];
+}
+
+function readingChoice(doc, sentence, unit, indexAt) {
+  const [key, priorKey] = readingChoiceKeys(doc, sentence, unit);
   const existing = edits.get(key) ?? edits.get(priorKey);
   const cleared = existing?.op === "clear";
   const displayed = cleared ? null : existing ? existing.reading : unit.reading;
@@ -1213,6 +1217,21 @@ function readingSplits(unit, state) {
 function splitWithdrawsCandidate(doc, row, entry) {
   const split = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":split");
   return split?.op === "split_reading" && split.span[1] === entry.span[1];
+}
+
+function readingWithdrawsAddition(doc, row, entry) {
+  if (!entry.reading_addition) return false;
+  const scope = doc.number + ":" + row.number;
+  const replacement = edits.get(scope + ":line");
+  if (replacement?.op === "replace_units") return !readingAdditionMatches(entry, replacement);
+  const [start, end] = entry.span;
+  if ([start, end].some(cut => edits.has(dictionaryJoinKey(scope, cut)))) return true;
+  const unit = row.units?.find(unit => unit.start === start && unit.end === end && unit.surface === entry.surface);
+  if (!unit) return true;
+  const layout = readingSplits(unit, doc.state).length ? {split: start, choice: null} : undefined;
+  const [key, priorKey] = readingChoiceKeys(doc, row, {...unit, layout});
+  const edit = edits.get(key) ?? edits.get(priorKey);
+  return edit ? !readingAdditionMatches(entry, edit) : unit.reading !== entry.reading;
 }
 
 function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
@@ -1873,12 +1892,14 @@ function renderDocument(doc) {
       section.append(placeholder);
       continue;
     }
-    const dictionaryEntries = detail ? sentence.dictionary?.filter(entry =>
-      entry.kind !== "candidate" && entry.kind !== "proposed") : sentence.dictionary;
+    const withdrawnAdditions = new Set((sentence.dictionary ?? []).filter(entry =>
+      annotationEditing && readingWithdrawsAddition(doc, sentence, entry)));
+    const dictionaryEntries = sentence.dictionary?.filter(entry => !withdrawnAdditions.has(entry) &&
+      (!detail || (entry.kind !== "candidate" && entry.kind !== "proposed")));
     const showDictionary = () => dictionaryNotes(dictionaryEntries, annotationEditing,
       entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
     let dictionary = showDictionary();
-    const hasReviewPoint = restoring || sentence.unskipped || dictionary?.querySelector(".dictionary-candidate") ||
+    const hasReviewPoint = restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
       sentence.hiraganaLookalikes.size ||
@@ -2658,7 +2679,7 @@ async function prepareIssue(event) {
       const documentAction = edits.get(doc.number + ":0:scope")?.op;
       const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
       return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction) &&
-        !splitWithdrawsCandidate(doc, row, entry) && !alreadyRegistered(entry);
+        !splitWithdrawsCandidate(doc, row, entry) && !readingWithdrawsAddition(doc, row, entry) && !alreadyRegistered(entry);
     });
     const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
     await checkRequiredRuby(submission.payload);
