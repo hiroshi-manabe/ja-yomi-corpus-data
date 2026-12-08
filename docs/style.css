@@ -193,6 +193,12 @@ rt { font-size: .5635em; user-select: none; }
   content: ""; display: inline-block; height: .42em; vertical-align: .08em;
   margin-inline: .09em; border-inline-start: 1px solid #a2aaa0;
 }
+.fixed-boundary-separator {
+  color: #a2aaa0;
+  font: .6em/1 var(--gothic);
+  padding-inline: .09em;
+  vertical-align: .08em;
+}
 .boundary-guide .tentative-target { text-decoration: underline dotted #a77b50 1px; }
 .boundary-join-toggle {
   min-height: 28px; padding: 1px 4px; font: 650 .65em/1 system-ui, var(--gothic);

@@ -1934,17 +1934,21 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
   }
   function marker(cut) {
     const active = currentCuts.includes(cut);
+    const proposed = (active ? currentCuts.filter(offset => offset !== cut) : [...currentCuts, cut]).sort((a, b) => a - b);
+    const layout = layoutAtCuts(proposed);
+    if (!layout) {
+      const separator = element("span", "|", "fixed-boundary-separator");
+      separator.setAttribute("aria-hidden", "true");
+      return separator;
+    }
     if (!editing) return element("span", active ? "/" : "=", "tentative-separator");
     const focus = member.key + ":cut:" + cut;
     const label = "区切りを切り替え · " + scope;
-    const proposed = (active ? currentCuts.filter(offset => offset !== cut) : [...currentCuts, cut]).sort((a, b) => a - b);
-    const layout = layoutAtCuts(proposed);
     const node = button(active ? "/" : "=", () => changeLayout(layout, focus), label);
     node.className = "boundary-join-toggle";
     node.dataset.focus = focus;
     node.setAttribute("aria-label", label);
     node.setAttribute("aria-pressed", String(!active));
-    node.disabled = !layout;
     return node;
   }
 
