@@ -2,7 +2,7 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
-  repeatedChanges, repeatedDefaults, repeatedGroup, repeatedUnits, submissionReservation} from "./review-sessions.js?v=repeated-expression-review";
+  repeatedChanges, repeatedDefaults, repeatedGroup, repeatedUnits, submissionReservation} from "./review-sessions.js?v=linked-split-suggestions";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1266,7 +1266,9 @@ function readingSplits(unit, state) {
 
 function splitWithdrawsCandidate(doc, row, entry) {
   const split = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":split");
-  return split?.op === "split_reading" && split.span[1] === entry.span[1];
+  const grouped = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":repeated");
+  return (split?.op === "split_reading" && split.span[1] === entry.span[1]) ||
+    (grouped?.span[1] === entry.span[1] && grouped.units.length > 1);
 }
 
 function readingWithdrawsAddition(doc, row, entry) {
@@ -1275,6 +1277,8 @@ function readingWithdrawsAddition(doc, row, entry) {
   const replacement = edits.get(scope + ":line");
   if (replacement?.op === "replace_units") return !readingAdditionMatches(entry, replacement);
   const [start, end] = entry.span;
+  const grouped = edits.get(scope + ":" + start + ":repeated");
+  if (grouped?.span[1] === end) return grouped.units.length !== 1 || grouped.units[0].reading !== entry.reading;
   if ([start, end].some(cut => edits.has(dictionaryJoinKey(scope, cut)))) return true;
   const unit = row.units?.find(unit => unit.start === start && unit.end === end && unit.surface === entry.surface);
   if (!unit) return true;
@@ -1880,7 +1884,8 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
   const individual = Boolean(member.edit?.individual);
   const count = group.members.filter(item => !item.edit?.individual).length;
   const scope = individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
-  const layouts = new Map(group.layouts.map(layout => [groupLayouts(layout), layout]));
+  const choices = [...group.layouts, ...group.suggestedLayouts.map(item => item.parts)];
+  const layouts = new Map(choices.map(layout => [groupLayouts(layout), layout]));
   const currentCuts = splitOffsets(units);
   const alternatives = [...new Set([...layouts.values()].flatMap(splitOffsets))].sort((a, b) => a - b);
   box.title = group.surface + " · " + scope;
@@ -1900,7 +1905,7 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
   function changeLayout(layout, focus) {
     const readings = units.map(unit => unit.reading ?? "").join("");
     const key = groupLayouts(layout);
-    const exact = group.layouts.find(variant => groupLayouts(variant) === key &&
+    const exact = [...choices, layout].find(variant => groupLayouts(variant) === key &&
       variant.map(unit => unit.reading ?? "").join("") === readings);
     if (exact) {
       save(exact, focus);
@@ -1911,13 +1916,28 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
     if (allocated) save(surfaces.map((surface, i) => ({surface, reading: allocated[i]})), focus);
     else notice("現在の読みをこの区切りに割り振れません。");
   }
+  function layoutAtCuts(cuts) {
+    const exact = [...layouts.values()].find(layout => String(splitOffsets(layout)) === String(cuts));
+    if (exact) return exact;
+    const suggested = group.suggestedLayouts.find(({parts, existingCuts}) =>
+      existingCuts.every(cut => cuts.includes(cut)) && cuts.every(cut => splitOffsets(parts).includes(cut)));
+    if (!suggested) return;
+    let cursor = 0;
+    const parts = [];
+    for (const unit of suggested.parts) {
+      if (!parts.length || cuts.includes(cursor)) parts.push(unit);
+      else parts.push(combineSplitParts(parts.pop(), unit));
+      cursor += [...unit.surface].length;
+    }
+    return parts;
+  }
   function marker(cut) {
     const active = currentCuts.includes(cut);
     if (!editing) return element("span", active ? "/" : "=", "tentative-separator");
     const focus = member.key + ":cut:" + cut;
     const label = "区切りを切り替え · " + scope;
     const proposed = (active ? currentCuts.filter(offset => offset !== cut) : [...currentCuts, cut]).sort((a, b) => a - b);
-    const layout = [...layouts.values()].find(layout => String(splitOffsets(layout)) === String(proposed));
+    const layout = layoutAtCuts(proposed);
     const node = button(active ? "/" : "=", () => changeLayout(layout, focus), label);
     node.className = "boundary-join-toggle";
     node.dataset.focus = focus;
@@ -1932,7 +1952,9 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
     const start = member.span[0] + offset;
     const end = start + [...part.surface].length;
     const source = member.units.find(unit => unit.start === start && unit.end === end && unit.reading === part.reading);
-    const template = group.layouts.find(layout => groupLayouts(layout) === groupLayouts(units) && layout[i].reading === part.reading)?.[i];
+    const matching = choices.find(layout => groupLayouts(layout) === groupLayouts(units) && layout[i].reading === part.reading)
+      ?? layoutAtCuts(currentCuts);
+    const template = matching?.[i]?.reading === part.reading ? matching[i] : undefined;
     const target = source?.target ?? template?.target ?? requiresReading(part.surface);
     const unit = {...source, ...part, start, end, target, choices: source?.choices ?? template?.choices ?? [],
       ruby: source?.ruby ?? template?.ruby ?? [], changes: source?.changes ?? [], review: source?.review ?? []};
@@ -1981,8 +2003,9 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
   }
   if (editing && layouts.size > 1 && [...layouts.values()].some(layout => {
     const cuts = splitOffsets(layout);
-    return cuts.filter(cut => !currentCuts.includes(cut)).length +
-      currentCuts.filter(cut => !cuts.includes(cut)).length > 1;
+    const union = [...new Set([...cuts, ...currentCuts])].sort((a, b) => a - b);
+    const distance = union.filter(cut => cuts.includes(cut) !== currentCuts.includes(cut)).length;
+    return distance > 1 && !layoutAtCuts(union);
   })) {
     const select = element("select");
     select.setAttribute("aria-label", "区切りを選ぶ · " + scope);

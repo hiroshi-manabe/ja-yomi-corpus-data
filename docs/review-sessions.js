@@ -289,7 +289,7 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
 }
 
 
-// A group starts from attested layouts, so switching boundaries never invents a split.
+// Use attested layouts as defaults and retain the sentence’s explicit split suggestions.
 export function repeatedGroup(doc, group, edits) {
   const members = group.occurrences.flatMap(([sentence, start, end]) => {
     const row = sentenceIn(doc, sentence);
@@ -312,7 +312,21 @@ export function repeatedGroup(doc, group, edits) {
       part.end - layouts[i - 1][0].start)));
   // Include kana-only component readings in the comparison.
   const consistent = new Set(layouts.map(units => units.map(u => u.reading ?? "").join(""))).size === 1;
-  return {surface: group.surface, members, layouts, defaultUnits: nested && consistent ? layouts[0] : null};
+  const suggestedLayouts = [];
+  for (const {units} of members) {
+    for (const [i, unit] of units.entries()) {
+      for (const option of unit.split_suggestions ?? []) {
+        if (option.required || option.kind === "missing_kana_number" ||
+            option.units.map(part => part.surface).join("") !== unit.surface ||
+            option.units.map(part => part.reading).join("") !== unit.reading) continue;
+        const parts = [...units.slice(0, i), ...option.units, ...units.slice(i + 1)];
+        const existingCuts = units.slice(0, -1).map(part => part.end - units[0].start);
+        suggestedLayouts.push({parts, existingCuts});
+      }
+    }
+  }
+  return {surface: group.surface, members, layouts, suggestedLayouts,
+    defaultUnits: nested && consistent ? layouts[0] : null};
 }
 
 export function repeatedUnits(group, member) {
