@@ -962,6 +962,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     displayed: unit.reading, choices: unit.choices.map(choice => choice.reading),
   };
   box.displayedReading = control.displayed;
+  box.readingCleared = control.cleared;
   box.classList.toggle("missing-ruby", missingReading && !control.displayed && !control.cleared);
   const omitted = control.displayed === null && !control.cleared && control.choices.includes(null) &&
     (!missingReading || (editing && edits.get(control.key)?.op === "reading"));
@@ -1040,7 +1041,8 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
   appendSurface(box, end, chars.length);
   const evidence = unit.web_evidence;
   if (!(evidence && control.displayed === evidence.reading) &&
-      !control.cleared && unit.review.length && control.displayed === unit.reading &&
+      !control.cleared && unit.review.length && !unit.review.includes("name_search_unverified") &&
+      control.displayed === unit.reading &&
       index.unconfirmed_reading_searches?.[sentence.number]?.some(([start, end]) => start === unit.start && end === unit.end)) {
     footnotes.push({anchor: box.lastElementChild, span: [unit.start, unit.end], repeatReading: unit.reading,
       note_ja: unit.reading ? "検索で読みを確認できなかったため、暫定です。" : "検索で読みを確認できませんでした。"});
@@ -1061,6 +1063,7 @@ function renderReadingFootnotes(sentence, text, notes) {
       group.anchor = note.anchor;
     }
     group.repeatReading ??= note.repeatReading;
+    group.repeatName ??= note.repeatName;
     group.explanations.add(note.note_ja);
     for (const source of note.sources ?? []) group.sources.set(source.url, source);
   }
@@ -1069,20 +1072,19 @@ function renderReadingFootnotes(sentence, text, notes) {
   const footnotes = [];
   for (const group of groups) {
     const surface = chars.slice(...group.span).join("");
-    const key = group.repeatReading && JSON.stringify([
-      surface, group.repeatReading, [...group.explanations].sort(), [...group.sources.keys()].sort(),
-    ]);
+    const key = group.repeatName ? JSON.stringify(["unverified name", group.repeatName]) :
+      group.repeatReading && JSON.stringify([
+        surface, group.repeatReading, [...group.explanations].sort(), [...group.sources.keys()].sort(),
+      ]);
     let number = key && repeated.get(key);
     if (!number) {
       number = footnotes.length + 1;
       if (key) repeated.set(key, number);
-      footnotes.push(renderReadingSource({
-        id: "reading-source-" + sentence.number + "-" + number,
-        mark: "*" + number,
-        note_ja: [...group.explanations].join(" "),
-        sources: [...group.sources.values()],
-      }));
+      footnotes.push({explanations: new Set(), sources: new Map()});
     }
+    const footnote = footnotes[number - 1];
+    for (const explanation of group.explanations) footnote.explanations.add(explanation);
+    for (const [url, source] of group.sources) footnote.sources.set(url, source);
     const mark = "*" + number;
     const link = element("a", mark);
     link.href = "#reading-source-" + sentence.number + "-" + number;
@@ -1096,7 +1098,44 @@ function renderReadingFootnotes(sentence, text, notes) {
     else text.append(superscript);
     if (anchor) lastMarker.set(anchor, superscript);
   }
-  return footnotes;
+  return footnotes.map(({explanations, sources}, i) => renderReadingSource({
+    id: "reading-source-" + sentence.number + "-" + (i + 1),
+    mark: "*" + (i + 1),
+    note_ja: [...explanations].join(" "),
+    sources: [...sources.values()],
+  }));
+}
+
+function unverifiedNameFootnotes(sentence, text) {
+  const original = sentence.units ?? [];
+  const failed = original.filter(unit => unit.review.includes("name_search_unverified"));
+  if (!failed.length) return [];
+  const names = index.unverified_name_searches?.[sentence.number] ?? [];
+  const overlaps = (unit, [start, end]) => unit.start < end && start < unit.end;
+  const spans = names.concat(failed.filter(unit => !names.some(span => overlaps(unit, span)))
+    .map(unit => [unit.start, unit.end]));
+  const boxes = [...text.querySelectorAll(".unit")].filter(box => box.reviewUnit);
+  const chars = [...sentence.text];
+  const mentions = spans.flatMap(span => {
+    const candidates = failed.filter(unit => overlaps(unit, span));
+    const unresolved = candidates.filter(unit => {
+      const current = boxes.filter(box => overlaps(box.reviewUnit, [unit.start, unit.end]));
+      if (!current.length || current.some(box => box.readingCleared)) return false;
+      const start = current[0].reviewUnit.start, end = current.at(-1).reviewUnit.end;
+      const before = original.filter(unit => overlaps(unit, [start, end]));
+      return before[0]?.start === start && before.at(-1)?.end === end &&
+        before.map(unit => unit.reading ?? "").join("") === current.map(box =>
+          (box.reviewUnit.target ? box.displayedReading : box.reviewUnit.reading) ?? "").join("");
+    });
+    if (!unresolved.length) return [];
+    return [{span, anchor: boxes.filter(box => overlaps(box.reviewUnit, span)).at(-1),
+      repeatName: chars.slice(...span).join(""), provisional: unresolved.some(unit => unit.reading)}];
+  });
+  const provisionalNames = new Set(mentions.filter(note => note.provisional).map(note => note.repeatName));
+  return mentions.map(note => ({...note,
+    note_ja: "この用例の人名の読みは、検索で確認できませんでした。" +
+      (provisionalNames.has(note.repeatName) ? "表示の読みは暫定です。" : ""),
+  }));
 }
 
 function knownNameFootnotes(sentence, text) {
@@ -2165,7 +2204,8 @@ function renderDocument(doc) {
       footnotes.push({...item, anchor: detailSearchAnchors.get(item.span[1])});
     }
     row.append(...renderReadingFootnotes(sentence, text,
-      footnotes.concat(knownNameFootnotes(sentence, text), savedSearchFootnotes(sentence, text))));
+      footnotes.concat(knownNameFootnotes(sentence, text), unverifiedNameFootnotes(sentence, text),
+        savedSearchFootnotes(sentence, text))));
     if (dictionary) {
       row.append(dictionary);
       const candidates = dictionaryEntries.filter(entry => ["candidate", "proposed"].includes(entry.kind));
