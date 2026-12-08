@@ -1245,6 +1245,19 @@ function readingWithdrawsAddition(doc, row, entry) {
   return edit ? !readingAdditionMatches(entry, edit) : unit.reading !== entry.reading;
 }
 
+function splitOffsets(parts) {
+  let offset = 0;
+  return parts.slice(0, -1).map(part => offset += [...part.surface].length);
+}
+
+function combineSplitParts(left, right) {
+  const offset = [...left.surface].length;
+  const reading = left.reading + right.reading;
+  const ruby = [...(left.ruby ?? []), ...(right.ruby ?? []).map(([a, b, kana]) => [a + offset, b + offset, kana])];
+  return {surface: left.surface + right.surface, reading, ruby,
+    choices: ruby.length ? [{reading, ruby}] : []};
+}
+
 function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
   const options = readingSplits(unit, doc.state);
   if (!options.length) return renderUnit(doc, sentence, unit, editing, footnotes);
@@ -1254,6 +1267,7 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     edits.get(scope + ":scope")?.op !== "skip";
   const decision = canToggle ? edits.get(key) : null;
   const split = decision?.op === "split_reading" && options.find(option => option.choice === decision.choice);
+  const activeCuts = split ? decision.cuts ?? splitOffsets(split.parts) : [];
   function marker(option, selected, cut) {
     const mark = selected ? "/" : option.required && !decision ? "?" : "=";
     const description = option.parts.map(part => part.reading ?
@@ -1268,9 +1282,14 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     }
     const focus = key + ":" + option.choice + ":" + cut;
     const node = button(mark, () => {
-      const op = mark === "=" ? "split_reading" : option.required ? "keep_kana_boundary" : null;
+      const offsets = splitOffsets(option.parts);
+      const independent = doc.state === "bulk" && offsets.length > 1;
+      const cuts = independent ? offsets.filter(offset => offset === cut ? !selected : activeCuts.includes(offset)) :
+        mark === "=" ? offsets : [];
+      const op = cuts.length ? "split_reading" : option.required ? "keep_kana_boundary" : null;
       record(key, op ? {op, doc: doc.number, sentence: sentence.number,
-        span: [unit.start, unit.end], choice: option.choice} : null);
+        span: [unit.start, unit.end], choice: option.choice,
+        ...(cuts.length && cuts.length < offsets.length ? {cuts} : {})} : null);
       draw(focus);
     }, label);
     node.className = "boundary-join-toggle reading-split-toggle";
@@ -1280,26 +1299,30 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     return node;
   }
   if (!split) {
-    const markers = options.flatMap(option => {
-      let cut = 0;
-      return option.parts.slice(0, -1).map(part => {
-        cut += [...part.surface].length;
-        return {cut, node: marker(option, false, cut)};
-      });
-    })
+    const markers = options.flatMap(option => splitOffsets(option.parts).map(cut => ({cut, node: marker(option, false, cut)})))
       .sort((a, b) => a.cut - b.cut);
     return renderUnit(doc, sentence, {...unit, layout: {split: unit.start, choice: null}}, editing, footnotes, markers);
   }
   const fragment = document.createDocumentFragment();
-  let start = unit.start;
-  for (const [i, part] of split.parts.entries()) {
-    if (i) fragment.append(marker(split, true, start - unit.start));
+  const offsets = splitOffsets(split.parts);
+  const layout = {split: unit.start, choice: split.choice, ...(decision.cuts ? {cuts: decision.cuts} : {})};
+  const groups = [{start: 0, part: split.parts[0], markers: []}];
+  for (const [i, cut] of offsets.entries()) {
+    const part = split.parts[i + 1];
+    if (activeCuts.includes(cut)) groups.push({start: cut, part, markers: []});
+    else {
+      const group = groups.at(-1);
+      group.markers.push({cut: cut - group.start, node: marker(split, false, cut)});
+      group.part = combineSplitParts(group.part, part);
+    }
+  }
+  for (const {start: offset, part, markers} of groups) {
+    if (offset) fragment.append(marker(split, true, offset));
+    const start = unit.start + offset;
     const end = start + [...part.surface].length;
     fragment.append(renderUnit(doc, sentence, {...part, start, end, target: part.target ?? Boolean(part.ruby?.length),
       ruby: part.ruby ?? [], choices: part.choices ?? [], changes: ["Boundary correction"],
-      review: split.kind === "missing_kana_number" ? [] : unit.review,
-      layout: {split: unit.start, choice: split.choice}}, editing, footnotes));
-    start = end;
+      review: split.kind === "missing_kana_number" ? [] : unit.review, layout}, editing, footnotes, markers));
   }
   return fragment;
 }
@@ -2663,10 +2686,11 @@ async function prepareIssue(event) {
         if (!dictionaryJoins.has(scope)) dictionaryJoins.set(scope, {...op, cuts: []});
         dictionaryJoins.get(scope).cuts.push(...op.cuts);
       } else if (layout) {
-        const choice = edits.get(scope + ":" + layout.split + ":split")?.choice ?? null;
+        const split = edits.get(scope + ":" + layout.split + ":split");
         const selectedJoin = cut => edits.has(dictionaryJoinKey(scope, cut));
         const active = layout.rule ? Boolean(activeSession.boundaryJoins?.includes(layout.rule)) === layout.join :
-          layout.dictionary ? layout.dictionary.every(selectedJoin) && !op.span.some(selectedJoin) : choice === layout.choice;
+          layout.dictionary ? layout.dictionary.every(selectedJoin) && !op.span.some(selectedJoin) :
+            (split?.choice ?? null) === layout.choice && String(split?.cuts ?? "") === String(layout.cuts ?? "");
         if (active) layoutReadings.push(op);
       } else if (!((op.op === "reading" || isReviewRangeEdit(op.op)) && (edits.has(scope + ":" + op.span[0] + ":split") ||
           op.span.some(cut => edits.has(dictionaryJoinKey(scope, cut)))))) {
