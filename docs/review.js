@@ -2,8 +2,8 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
-  rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedUnits,
-  submissionReservation} from "./review-sessions.js?v=rejoin-linked-review";
+  rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
+  submissionReservation} from "./review-sessions.js?v=linked-reading-cycle";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -908,7 +908,7 @@ function bindRuby(node, control) {
   node.addEventListener("pointerdown", event => {
     if (event.button !== 0 || event.target.closest(".boundary-join-toggle, .hiragana-marker, .dictionary-reading-toggle")) return;
     long = false;
-    timeout = setTimeout(() => { long = true; control.clear(); }, 520);
+    if (control.clear) timeout = setTimeout(() => { long = true; control.clear(); }, 520);
   });
   for (const event of ["pointerup", "pointercancel", "pointerleave"]) node.addEventListener(event, stop);
   node.addEventListener("click", event => {
@@ -916,9 +916,10 @@ function bindRuby(node, control) {
   });
   node.addEventListener("keydown", event => {
     if (event.target.closest(".boundary-join-toggle, .hiragana-marker, .dictionary-reading-toggle")) return;
-    if (["Enter", " ", "Delete", "Backspace"].includes(event.key)) {
+    const clearing = ["Delete", "Backspace"].includes(event.key);
+    if (["Enter", " "].includes(event.key) || (clearing && control.clear)) {
       event.preventDefault();
-      if (["Delete", "Backspace"].includes(event.key)) control.clear();
+      if (clearing) control.clear();
       else control.next();
     }
   });
@@ -930,7 +931,8 @@ function alwaysHighlightReading(unit) {
     (unit.surface === "方" && unit.context_reading !== unit.reading);
 }
 
-function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
+function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
+                    chooseReading = i => readingChoice(doc, sentence, unit, i)) {
   const box = element("span", undefined, "unit");
   box.reviewUnit = unit;
   const chars = [...unit.surface];
@@ -959,7 +961,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     if (editing && doc.state === "bulk" && mark) bindReviewMark(box, doc, sentence, unit, mark);
     return box;
   }
-  const control = editing ? readingChoice(doc, sentence, unit, 0) : {
+  const control = editing ? chooseReading(0) : {
     displayed: unit.reading, choices: unit.choices.map(choice => choice.reading),
   };
   box.displayedReading = control.displayed;
@@ -1032,10 +1034,11 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = []) {
     const description = chars.slice(start, stop).join("") + "・" +
       (control.displayed ? hiragana(control.displayed) + " " + position + "/" + control.choices.length :
         control.cleared ? "詳細処理に送る" : omitted ? "読みなし" : "読み未取得");
-    trigger.title = description + (box.title ? " · " + box.title : "") + " · クリックで変更、長押しで消去";
+    trigger.title = [description, box.title, control.scope,
+      control.clear ? "クリックで変更、長押しで消去" : "クリックで読みを切り替え"].filter(Boolean).join(" · ");
     trigger.setAttribute("aria-label", trigger.title);
     if (edits.has(control.key)) ruby.classList.add(control.cleared ? "cleared" : "edited");
-    bindRuby(ruby, readingChoice(doc, sentence, unit, i));
+    bindRuby(ruby, chooseReading(i));
     box.append(ruby);
     end = stop;
   }
@@ -1961,47 +1964,24 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
       ?? layoutAtCuts(currentCuts);
     const template = matching?.[i]?.reading === part.reading ? matching[i] : undefined;
     const target = source?.target ?? template?.target ?? requiresReading(part.surface);
-    const unit = {...source, ...part, start, end, target, choices: source?.choices ?? template?.choices ?? [],
+    const reference = group.defaultUnits ?? member.units;
+    const preferred = reference.find(unit => unit.start - reference[0].start === offset &&
+      unit.end - reference[0].start === end - member.span[0])?.reading;
+    const candidates = repeatedReadingCandidates(matching ? [...choices, matching] : choices,
+      offset, end - member.span[0], preferred);
+    const unit = {...source, ...part, start, end, target, choices: candidates.choices,
       ruby: source?.ruby ?? template?.ruby ?? [], changes: source?.changes ?? [], review: source?.review ?? []};
     const markers = alternatives.filter(cut => offset < cut && cut < end - member.span[0])
       .map(cut => ({cut: cut - offset, node: marker(cut)}));
-    const rendered = renderUnit(doc, sentence, unit, false, footnotes, markers);
-    if (editing && target && rendered.querySelector("rt")) {
-      const rt = rendered.querySelector("rt");
-      const focus = member.key + ":ruby:" + i;
-      const label = part.surface + "の読みを編集 · " + scope;
-      const control = button(rt.textContent, () => {
-        const field = element("input");
-        field.type = "text";
-        field.className = "repeated-reading-input";
-        field.value = hiragana(part.reading ?? "");
-        field.setAttribute("aria-label", label);
-        control.replaceWith(field);
-        field.focus();
-        field.select();
-        field.addEventListener("blur", () => field.replaceWith(control));
-        field.addEventListener("keydown", event => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            field.replaceWith(control);
-            control.focus();
-          }
-          if (event.key !== "Enter" || event.isComposing) return;
-          event.preventDefault();
-          const reading = katakana(field.value.trim());
-          if (!/^[ァ-ヺー]+$/u.test(reading) || !validReading({surface: part.surface, reading})) {
-            field.setCustomValidity("表記に合うひらがなまたはカタカナの読みを入力してください。");
-            field.reportValidity();
-            return;
-          }
-          save(units.map((unit, j) => i === j ? {...unit, reading} : unit), focus);
-        });
-      }, label);
-      control.className = "repeated-reading-control";
-      control.dataset.focus = focus;
-      if (!rt.querySelector("button")) rt.replaceChildren(control);
-      else rendered.append(control);
-    }
+    const cycle = orderedReadingChoices({...unit, reading: candidates.preferred});
+    const canCycle = cycle.some(reading => reading !== part.reading);
+    const key = member.key + ":ruby:" + i;
+    const rendered = renderUnit(doc, sentence, unit, editing && target && canCycle, footnotes, markers, indexAt => ({
+      key, scope, displayed: part.reading, choices: cycle, next() {
+        const reading = cycle[(cycle.indexOf(part.reading) + 1) % cycle.length];
+        save(units.map((piece, j) => i === j ? {...piece, reading} : piece), key + ":" + indexAt);
+      },
+    }));
     box.append(rendered);
     offset = end - member.span[0];
     if (currentCuts.includes(offset)) box.append(marker(offset));

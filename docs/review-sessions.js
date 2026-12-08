@@ -333,6 +333,26 @@ export function repeatedUnits(group, member) {
   return member.edit?.units ?? group.defaultUnits ?? member.units;
 }
 
+export function repeatedReadingCandidates(layouts, start, end, base) {
+  const readings = new Map();
+  for (const layout of layouts) {
+    let offset = 0;
+    for (const part of layout) {
+      const left = offset;
+      offset += [...part.surface].length;
+      if (left !== start || offset !== end) continue;
+      for (const choice of part.choices ?? []) {
+        if (!readings.has(choice.reading)) readings.set(choice.reading, choice);
+      }
+      if (part.reading && !readings.has(part.reading)) {
+        readings.set(part.reading, {reading: part.reading, ruby: part.ruby ?? []});
+      }
+    }
+  }
+  const preferred = base ?? readings.keys().next().value;
+  return {preferred, choices: [...readings.values()]};
+}
+
 function repeatedOperation(doc, group, member, units, individual) {
   return {
     op: "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,

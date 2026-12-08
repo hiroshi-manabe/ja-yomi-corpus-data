@@ -308,7 +308,7 @@ a { color: var(--accent); }
   box-shadow: inset 0 -.08em color-mix(in srgb, currentColor 10%, transparent);
 }
 
-.repeated-reading-control, .repeated-detach {
+.repeated-detach {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -324,9 +324,4 @@ a { color: var(--accent); }
 .repeated-rejoin {
   text-decoration: underline;
   text-underline-offset: .12em;
-}
-
-.repeated-reading-input {
-  font: inherit;
-  width: 7em;
 }
