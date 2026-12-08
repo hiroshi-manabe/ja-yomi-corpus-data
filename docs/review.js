@@ -1,8 +1,8 @@
-import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compatibility-symbol-ruby";
+import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compatibility-symbol-ruby";
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
-  submissionReservation} from "./review-sessions.js?v=compatibility-symbol-ruby";
+  repeatedChanges, repeatedDefaults, repeatedGroup, repeatedUnits, submissionReservation} from "./review-sessions.js?v=repeated-expression-review";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1831,6 +1831,149 @@ function screenedPlaceholder(number, sentence) {
   return placeholder;
 }
 
+function groupLayouts(units) {
+  return JSON.stringify(units.map(unit => unit.surface));
+}
+
+function renderRepeatedExpression(doc, sentence, group, member, footnotes, editing) {
+  const box = element("span", undefined, "repeated-expression");
+  const units = repeatedUnits(group, member);
+  const individual = Boolean(member.edit?.individual);
+  const count = group.members.filter(item => !item.edit?.individual).length;
+  const scope = individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
+  const layouts = new Map(group.layouts.map(layout => [groupLayouts(layout), layout]));
+  const currentCuts = splitOffsets(units);
+  const alternatives = [...new Set([...layouts.values()].flatMap(splitOffsets))].sort((a, b) => a - b);
+  box.title = group.surface + " · " + scope;
+  if (!group.defaultUnits && !member.edit) {
+    box.title += " · 元の区切りまたは読みが箇所によって異なります。";
+    box.classList.add("reading-review");
+  }
+  box.classList.toggle("repeated-individual", individual);
+  box.classList.toggle("stage-change", Boolean(member.edit || group.layouts.length > 1));
+
+  function save(parts, focus, separate = individual) {
+    if (!canEdit()) return;
+    for (const [key, op] of repeatedChanges(doc, group, member, parts, separate)) storeEdit(key, op);
+    rememberWork();
+    draw(focus);
+  }
+  function changeLayout(layout, focus) {
+    const readings = units.map(unit => unit.reading ?? "").join("");
+    const key = groupLayouts(layout);
+    const exact = group.layouts.find(variant => groupLayouts(variant) === key &&
+      variant.map(unit => unit.reading ?? "").join("") === readings);
+    if (exact) {
+      save(exact, focus);
+      return;
+    }
+    const surfaces = layout.map(unit => unit.surface);
+    const allocated = allocateRangeReadings(surfaces, units, doc.split_readings ?? {});
+    if (allocated) save(surfaces.map((surface, i) => ({surface, reading: allocated[i]})), focus);
+    else notice("現在の読みをこの区切りに割り振れません。");
+  }
+  function marker(cut) {
+    const active = currentCuts.includes(cut);
+    if (!editing) return element("span", active ? "/" : "=", "tentative-separator");
+    const focus = member.key + ":cut:" + cut;
+    const label = "区切りを切り替え · " + scope;
+    const proposed = (active ? currentCuts.filter(offset => offset !== cut) : [...currentCuts, cut]).sort((a, b) => a - b);
+    const layout = [...layouts.values()].find(layout => String(splitOffsets(layout)) === String(proposed));
+    const node = button(active ? "/" : "=", () => changeLayout(layout, focus), label);
+    node.className = "boundary-join-toggle";
+    node.dataset.focus = focus;
+    node.setAttribute("aria-label", label);
+    node.setAttribute("aria-pressed", String(!active));
+    node.disabled = !layout;
+    return node;
+  }
+
+  let offset = 0;
+  for (const [i, part] of units.entries()) {
+    const start = member.span[0] + offset;
+    const end = start + [...part.surface].length;
+    const source = member.units.find(unit => unit.start === start && unit.end === end && unit.reading === part.reading);
+    const template = group.layouts.find(layout => groupLayouts(layout) === groupLayouts(units) && layout[i].reading === part.reading)?.[i];
+    const target = source?.target ?? template?.target ?? requiresReading(part.surface);
+    const unit = {...source, ...part, start, end, target, choices: source?.choices ?? template?.choices ?? [],
+      ruby: source?.ruby ?? template?.ruby ?? [], changes: source?.changes ?? [], review: source?.review ?? []};
+    const markers = alternatives.filter(cut => offset < cut && cut < end - member.span[0])
+      .map(cut => ({cut: cut - offset, node: marker(cut)}));
+    const rendered = renderUnit(doc, sentence, unit, false, footnotes, markers);
+    if (editing && target && rendered.querySelector("rt")) {
+      const rt = rendered.querySelector("rt");
+      const focus = member.key + ":ruby:" + i;
+      const label = part.surface + "の読みを編集 · " + scope;
+      const control = button(rt.textContent, () => {
+        const field = element("input");
+        field.type = "text";
+        field.className = "repeated-reading-input";
+        field.value = hiragana(part.reading ?? "");
+        field.setAttribute("aria-label", label);
+        control.replaceWith(field);
+        field.focus();
+        field.select();
+        field.addEventListener("blur", () => field.replaceWith(control));
+        field.addEventListener("keydown", event => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            field.replaceWith(control);
+            control.focus();
+          }
+          if (event.key !== "Enter" || event.isComposing) return;
+          event.preventDefault();
+          const reading = katakana(field.value.trim());
+          if (!/^[ァ-ヺー]+$/u.test(reading) || !validReading({surface: part.surface, reading})) {
+            field.setCustomValidity("表記に合うひらがなまたはカタカナの読みを入力してください。");
+            field.reportValidity();
+            return;
+          }
+          save(units.map((unit, j) => i === j ? {...unit, reading} : unit), focus);
+        });
+      }, label);
+      control.className = "repeated-reading-control";
+      control.dataset.focus = focus;
+      if (!rt.querySelector("button")) rt.replaceChildren(control);
+      else rendered.append(control);
+    }
+    box.append(rendered);
+    offset = end - member.span[0];
+    if (currentCuts.includes(offset)) box.append(marker(offset));
+  }
+  if (editing && layouts.size > 1 && [...layouts.values()].some(layout => {
+    const cuts = splitOffsets(layout);
+    return cuts.filter(cut => !currentCuts.includes(cut)).length +
+      currentCuts.filter(cut => !cuts.includes(cut)).length > 1;
+  })) {
+    const select = element("select");
+    select.setAttribute("aria-label", "区切りを選ぶ · " + scope);
+    for (const [key, layout] of layouts) {
+      const option = element("option", layout.map(unit => unit.surface).join(" / "));
+      option.value = key;
+      select.append(option);
+    }
+    select.value = groupLayouts(units);
+    select.addEventListener("change", () => {
+      const next = select.value;
+      select.value = groupLayouts(units);
+      changeLayout(layouts.get(next));
+    });
+    box.append(select);
+  }
+  if (editing && !individual) {
+    const label = "この箇所だけ別扱い";
+    const focus = member.key + ":scope";
+    const detach = button(count + "箇所 ↗", () => save(units, focus, true), label + " · " + scope);
+    detach.className = "repeated-detach";
+    detach.dataset.focus = focus;
+    detach.setAttribute("aria-label", label);
+    box.append(detach);
+  } else if (individual) {
+    box.append(element("small", "別扱い", "repeated-detach"));
+  }
+  return box;
+}
+
 function renderDocument(doc) {
   const section = element("article", undefined, "document");
   section.id = "document-" + doc.number;
@@ -1892,6 +2035,14 @@ function renderDocument(doc) {
   if (editing) header.append(scopeActions(doc));
   const documentAction = editing ? edits.get(doc.number + ":0:scope")?.op : undefined;
   const documentSkipped = documentAction === "skip" || (doc.skipped && documentAction !== "unskip");
+  const linked = new Map();
+  if (doc.state === "bulk" && !documentSkipped) {
+    for (const entry of doc.repeated_expressions ?? []) {
+      const group = repeatedGroup(doc, entry, edits);
+      if (group.members.length < 2 && !group.members.some(member => member.edit)) continue;
+      for (const member of group.members) linked.set(member.sentence + ":" + member.span[0], {group, member});
+    }
+  }
   for (const original of doc.sentences) {
     const detailTarget = detail && Boolean(original.detail?.length);
     const readOnlyContext = detail && !detailTarget;
@@ -1936,7 +2087,11 @@ function renderDocument(doc) {
     const showDictionary = () => dictionaryNotes(dictionaryEntries, annotationEditing,
       entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
     let dictionary = showDictionary();
-    const hasReviewPoint = restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
+    const repeatedPoint = sentence.units?.some(unit => {
+      const item = linked.get(sentence.number + ":" + unit.start);
+      return item && (item.member.edit || item.group.layouts.length > 1);
+    });
+    const hasReviewPoint = repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
       sentence.hiraganaLookalikes.size ||
@@ -1971,7 +2126,15 @@ function renderDocument(doc) {
     } else if (sentence.units && tentative && !completed) {
       text.append(renderBoundaryReadings(doc, sentence, readingEditing, footnotes));
     } else if (sentence.units) {
-      for (const unit of sentence.units) text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
+      let repeatEnd = 0;
+      for (const unit of sentence.units) {
+        if (unit.start < repeatEnd) continue;
+        const item = linked.get(sentence.number + ":" + unit.start);
+        if (item && !replacedText) {
+          repeatEnd = item.member.span[1];
+          text.append(renderRepeatedExpression(doc, sentence, item.group, item.member, footnotes, readingEditing));
+        } else text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
+      }
     } else if (tentative) {
       text.append(renderTentativeBoundary(tentative, readingEditing, completed, sentence));
     } else {
@@ -2676,7 +2839,7 @@ async function prepareIssue(event) {
     }
     for (const {layout, replayBase, ...op} of edits.values()) {
       const scope = op.doc + ":" + op.sentence;
-      if ((layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op)) &&
+      if ((layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op) || op.group) &&
           (edits.get(op.doc + ":0:scope")?.op === "skip" || edits.get(scope + ":scope")?.op === "skip")) continue;
       if (isAnnotationEdit(op) && replacements.has(scope)) {
         if (op.op === "replace_units") operations.push(...replacements.get(scope), op);
@@ -2710,6 +2873,13 @@ async function prepareIssue(event) {
           op: "resolve_boundary", doc: doc.number, sentence: row.number, rule,
           join: Boolean(activeSession.boundaryJoins?.includes(rule))
         });
+      }
+    }
+    for (const doc of bulk) {
+      if (edits.get(doc.number + ":0:scope")?.op === "skip") continue;
+      for (const entry of doc.repeated_expressions ?? []) {
+        const group = repeatedGroup(doc, entry, edits);
+        operations.push(...repeatedDefaults(doc, group).filter(op => !replacements.has(op.doc + ":" + op.sentence)));
       }
     }
     operations.push(...dictionaryJoins.values(), ...layoutReadings);

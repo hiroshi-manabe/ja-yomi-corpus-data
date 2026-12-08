@@ -151,7 +151,8 @@ export function editReplayBase(doc, edit) {
       row.detail?.map(note => [note.span, note.units])]);
   }
   if (edit.op === "replace_range") {
-    return JSON.stringify(unitsIn(row, edit.span).map(unit => [unit.start, unit.end, unit.surface, unit.reading]));
+    const units = unitsIn(row, edit.span).map(unit => [unit.start, unit.end, unit.surface, unit.reading]);
+    return JSON.stringify(edit.group ? [units, doc.repeated_expressions?.find(group => group.surface === edit.group)] : units);
   }
   if (["split_reading", "keep_kana_boundary"].includes(edit.op)) {
     const unit = spanUnit(units, edit.span);
@@ -196,7 +197,10 @@ function replayableEdit(edit, doc, previous) {
     case "replace_units": return edit.units.map(unit => unit.surface).join("") === row.text;
     case "revert": return Boolean(row.direct_edits);
     case "review_comment": return doc.state === "detail" && Boolean(row.detail?.length);
-    case "replace_range": return doc.state === "detail" && row.detail?.some(note => sameSpan(note.span, edit.span));
+    case "replace_range": return edit.group ? doc.state === "bulk" && doc.repeated_expressions?.some(group =>
+      group.surface === edit.group && group.occurrences.some(([sentence, ...span]) =>
+        sentence === edit.sentence && sameSpan(span, edit.span))) :
+      doc.state === "detail" && row.detail?.some(note => sameSpan(note.span, edit.span));
     case "join_dictionary_boundaries":
       return doc.state === "bulk" && edit.cuts.every(cut => row.dictionary_joins?.some(join => join.cut === cut));
     case "split_reading":
@@ -282,6 +286,57 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
   return {...session, docs: nextDocs, edits, editors, boundaryJoins, dictionaryDecisions, dictionaryDisabled, dictionaryOverrides,
     replayWarning: {documents: [...new Set([...(session.replayWarning?.documents ?? []), ...stale])],
       failed: (session.replayWarning?.failed ?? 0) + failed}};
+}
+
+
+// A group starts from attested layouts, so switching boundaries never invents a split.
+export function repeatedGroup(doc, group, edits) {
+  const members = group.occurrences.flatMap(([sentence, start, end]) => {
+    const row = sentenceIn(doc, sentence);
+    const units = row?.units?.filter(u => u.start < end && start < u.end);
+    if (row?.status !== "draft" || row.dictionary_joins?.length || units?.[0]?.start !== start ||
+        units.at(-1).end !== end || units.some(u => missingRequiredRuby(u) ||
+          u.split_suggestions?.some(item => item.required))) return [];
+    if (["skip", "exclude"].includes(edits.get(doc.number + ":" + sentence + ":scope")?.op)) return [];
+    const key = doc.number + ":" + sentence + ":" + start + ":repeated";
+    return [{sentence, span: [start, end], key, units, edit: edits.get(key)}];
+  });
+  const signatures = new Map();
+  for (const {units} of members) {
+    const signature = JSON.stringify(units.map(({surface, reading}) => ({surface, reading})));
+    if (!signatures.has(signature)) signatures.set(signature, units);
+  }
+  const layouts = [...signatures.values()].sort((a, b) => a.length - b.length);
+  const nested = layouts.every((units, i) => !i ||
+    layouts[i - 1].slice(0, -1).every(part => units.some(unit => unit.end - units[0].start ===
+      part.end - layouts[i - 1][0].start)));
+  // Include kana-only component readings in the comparison.
+  const consistent = new Set(layouts.map(units => units.map(u => u.reading ?? "").join(""))).size === 1;
+  return {surface: group.surface, members, layouts, defaultUnits: nested && consistent ? layouts[0] : null};
+}
+
+export function repeatedUnits(group, member) {
+  return member.edit?.units ?? group.defaultUnits ?? member.units;
+}
+
+function repeatedOperation(doc, group, member, units, individual) {
+  return {
+    op: "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,
+    group: group.surface, individual, units: units.map(({surface, reading}) => ({surface, reading})),
+  };
+}
+
+export function repeatedChanges(doc, group, member, units, individual = member.edit?.individual ?? false) {
+  const selected = individual ? [member] : group.members.filter(item => !item.edit?.individual);
+  return selected.map(item => [item.key, repeatedOperation(doc, group, item, units, individual)]);
+}
+
+export function repeatedDefaults(doc, group) {
+  if (group.members.length < 2 || !group.defaultUnits) return [];
+  const signature = units => JSON.stringify(units.map(u => [u.surface, u.reading]));
+  const original = signature(group.defaultUnits);
+  return group.members.filter(member => !member.edit && signature(member.units) !== original)
+    .map(member => repeatedOperation(doc, group, member, group.defaultUnits, false));
 }
 
 export function candidateKey(entry) {
