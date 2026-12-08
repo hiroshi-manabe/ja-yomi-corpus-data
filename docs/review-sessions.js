@@ -345,11 +345,28 @@ export function repeatedChanges(doc, group, member, units, individual = member.e
   return selected.map(item => [item.key, repeatedOperation(doc, group, item, units, individual)]);
 }
 
+function repeatedSignature(units) {
+  return JSON.stringify(units.map(unit => [unit.surface, unit.reading]));
+}
+
+export function rejoinRepeated(doc, group, member) {
+  const peers = group.members.filter(item => !item.edit?.individual);
+  const shared = peers.length ? repeatedUnits(group, peers[0]) : null;
+  const baseline = group.defaultUnits ?? member.units;
+  const units = shared && peers.every(peer => repeatedSignature(repeatedUnits(group, peer)) === repeatedSignature(shared))
+    ? shared : baseline;
+  return {
+    units,
+    changed: repeatedSignature(units) !== repeatedSignature(repeatedUnits(group, member)),
+    edit: repeatedSignature(units) === repeatedSignature(baseline) ? null :
+      repeatedOperation(doc, group, member, units, false),
+  };
+}
+
 export function repeatedDefaults(doc, group) {
   if (group.members.length < 2 || !group.defaultUnits) return [];
-  const signature = units => JSON.stringify(units.map(u => [u.surface, u.reading]));
-  const original = signature(group.defaultUnits);
-  return group.members.filter(member => !member.edit && signature(member.units) !== original)
+  const original = repeatedSignature(group.defaultUnits);
+  return group.members.filter(member => !member.edit && repeatedSignature(member.units) !== original)
     .map(member => repeatedOperation(doc, group, member, group.defaultUnits, false));
 }
 

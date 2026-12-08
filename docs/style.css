@@ -315,6 +315,11 @@ a { color: var(--accent); }
   vertical-align: super;
 }
 
+.repeated-rejoin {
+  text-decoration: underline;
+  text-underline-offset: .12em;
+}
+
 .repeated-reading-input {
   font: inherit;
   width: 7em;

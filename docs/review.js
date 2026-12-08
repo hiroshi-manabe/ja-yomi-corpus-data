@@ -2,7 +2,8 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
-  repeatedChanges, repeatedDefaults, repeatedGroup, repeatedUnits, submissionReservation} from "./review-sessions.js?v=linked-split-suggestions";
+  rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedUnits,
+  submissionReservation} from "./review-sessions.js?v=rejoin-linked-review";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -2030,6 +2031,21 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
     detach.dataset.focus = focus;
     detach.setAttribute("aria-label", label);
     box.append(detach);
+  } else if (editing && individual) {
+    const label = "連動に戻す";
+    const focus = member.key + ":scope";
+    const rejoin = button("別扱い", () => {
+      if (!canEdit()) return;
+      const updated = rejoinRepeated(doc, group, member);
+      if (updated.changed && !confirm("この箇所を連動に戻しますか？\n\n" +
+          printUnits(units) + " → " + printUnits(updated.units))) return;
+      record(member.key, updated.edit);
+      draw(focus);
+    }, label);
+    rejoin.className = "repeated-detach repeated-rejoin";
+    rejoin.dataset.focus = focus;
+    rejoin.setAttribute("aria-label", label);
+    box.append(rejoin);
   } else if (individual) {
     box.append(element("small", "別扱い", "repeated-detach"));
   }
