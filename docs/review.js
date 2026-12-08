@@ -212,6 +212,17 @@ function readingOmissionCue(doc, sentence, unit) {
   return cue?.reading === unit.reading ? cue?.candidates : undefined;
 }
 
+function unitsForDisplay(doc, sentence) {
+  const defaults = index.contextual_reading_defaults;
+  if (doc.state !== "bulk" || !defaults || !sentence.units) return sentence.units;
+  const reason = "Reading differs from prepared Sudachi";
+  return sentence.units.map(unit => {
+    if (!unit.changes.includes(reason) || !unit.reading ||
+        defaults[`${doc.number}:${sentence.number}:${unit.start}:${unit.end}`] !== unit.reading) return unit;
+    return {...unit, changes: unit.changes.filter(change => change !== reason)};
+  });
+}
+
 function loadDoc(number) {
   const revision = index.documents.find(doc => doc.number === number)?.revision;
   const key = number + ":" + revision;
@@ -1875,7 +1886,7 @@ function renderDocument(doc) {
       item.span && (item.web_search || item.sources?.length)) : []);
     const detailSearchAnchors = new Map([...detailedSearch].map(item => item.span[1]).sort((a, b) => a - b)
       .map(end => [end, null]));
-    const sentence = {...displayed, highlightedSpaces: japaneseSpaceOffsets(sourceText),
+    const sentence = {...displayed, units: unitsForDisplay(doc, displayed), highlightedSpaces: japaneseSpaceOffsets(sourceText),
       readingPoints: readingConventionMatches(sourceText, displayed.units), hiraganaLookalikes: hiraganaLookalikeOffsets(sourceText),
       detailSearchAnchors};
     const annotationStatus = saved?.status ?? sentence.status;
