@@ -42,7 +42,8 @@ const voiceGroups = "カガ キギ クグ ケゲ コゴ サザ シジ スズ セ
 const escapedKey = "ja-yomi-review-v1";
 const previewKey = escapedKey + "-preview:" + new URL("./", import.meta.url).pathname;
 const perPage = 200;
-let mode = "in-progress", queue = "bulk", page = 0, renderVersion = 0;
+let mode = "in-progress", queue = "bulk", renderVersion = 0;
+let completedScrollTop = 0, completedScrollTimer;
 let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
 let searchPage = 0, searchVersion = 0, searchTimer, composingQuery = false;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
@@ -257,7 +258,7 @@ function savePreferences(values) {
 }
 
 function rememberPreview() {
-  if (!activeSession) savePreferences({mode, queue, page, searchQuery, selected: [...selected]});
+  if (!activeSession) savePreferences({mode, queue, searchQuery, selected: [...selected]});
 }
 
 function writeSessions(next) {
@@ -650,16 +651,15 @@ function settings() {
 
 function renderIndex() {
   const searchWork = Boolean(activeSession?.search);
-  const entries = pickerEntries(), paged = mode === "completed" && !searchWork;
+  const entries = pickerEntries(), paged = Boolean(showSearch && !searchWork);
+  const scrollable = mode === "completed" && !showSearch && !searchWork;
   const pages = Math.max(1, Math.ceil(entries.length / perPage));
-  const currentPage = Math.min(showSearch ? searchPage : page, pages - 1);
-  if (!searchWork) {
-    if (showSearch) searchPage = currentPage;
-    else page = currentPage;
-  }
+  const currentPage = Math.min(searchPage, pages - 1);
+  if (paged) searchPage = currentPage;
   const visible = paged ? entries.slice(currentPage * perPage, (currentPage + 1) * perPage) : entries;
   const numbers = $("numbers");
   numbers.classList.toggle("completed-numbers", mode === "completed");
+  numbers.classList.toggle("scrollable-numbers", scrollable);
   numbers.replaceChildren(...visible.map(doc => {
     const labelNumber = doc.display_number ?? doc.number;
     if (showSearch || searchWork) {
@@ -691,6 +691,7 @@ function renderIndex() {
     node.setAttribute("aria-pressed", selected.has(doc.number));
     return node;
   }));
+  numbers.scrollTop = scrollable ? completedScrollTop : 0;
   $("pagination").hidden = !paged || pages < 2;
   $("page-number").textContent = (currentPage + 1) + " / " + pages;
   $("prev-page").disabled = currentPage === 0;
@@ -2445,7 +2446,6 @@ function resetSearch() {
 function updateMode(next, name = queue) {
   mode = next;
   queue = name;
-  page = 0;
   resetSearch();
   $("queues").hidden = mode === "completed";
   $("search").hidden = mode !== "completed";
@@ -2487,7 +2487,7 @@ function startDocumentWork(doc) {
     startSearchWork(doc.number);
     return;
   }
-  beginWork([doc], {returnPreview: {page, selected: [...selected]}});
+  beginWork([doc], {returnPreview: {selected: [...selected]}});
 }
 
 function startSearchWork(number) {
@@ -2530,7 +2530,6 @@ async function beginWork(entries, {search, focusSentence, returnPreview} = {}) {
 function restoreReviewSelection(session) {
   selected.clear();
   if (session.returnPreview) {
-    page = session.returnPreview.page;
     const previous = new Set(session.returnPreview.selected);
     for (const doc of activeEntries()) if (previous.has(doc.number)) selected.add(doc.number);
   } else if (session.search && mode === "completed") {
@@ -3225,7 +3224,6 @@ function scheduleSearch(immediate = false) {
 function restorePreview() {
   updateMode(preferences.mode === "completed" ? "completed" : "in-progress",
     preferences.queue === "detail" ? "detail" : "bulk");
-  page = Number.isInteger(preferences.page) ? Math.max(0, preferences.page) : 0;
   const savedSelection = new Set(Array.isArray(preferences.selected) ? preferences.selected : []);
   for (const doc of activeEntries({includeHiddenExcluded: true})) if (savedSelection.has(doc.number)) selected.add(doc.number);
   if (mode === "completed" && typeof preferences.searchQuery === "string" && preferences.searchQuery) {
@@ -3310,22 +3308,32 @@ function configure() {
       return;
     }
     navigateSelection(async () => {
-      page = Math.floor(position / perPage);
       selected.add(number);
       await draw();
+      const list = $("numbers");
+      const target = list.children[position];
+      if (target && list.classList.contains("scrollable-numbers")) {
+        const bounds = list.getBoundingClientRect();
+        const item = target.getBoundingClientRect();
+        if (item.top < bounds.top || item.bottom > bounds.bottom) {
+          list.scrollTop += item.top - bounds.top;
+        }
+      }
       $("document-" + number)?.scrollIntoView();
     });
   });
   function turnPage(delta) {
-    if (showSearch) {
-      searchPage += delta;
-      draw();
-    } else {
-      page += delta;
-      renderIndex();
-      rememberPreview();
-    }
+    if (!showSearch) return;
+    searchPage += delta;
+    draw();
   }
+  $("numbers").addEventListener("scroll", event => {
+    const list = event.currentTarget;
+    if (!list.classList.contains("scrollable-numbers")) return;
+    completedScrollTop = list.scrollTop;
+    clearTimeout(completedScrollTimer);
+    completedScrollTimer = setTimeout(() => savePreferences({completedScrollTop}), 150);
+  }, {passive: true});
   $("prev-page").addEventListener("click", () => turnPage(-1));
   $("next-page").addEventListener("click", () => turnPage(1));
   $("start-work").addEventListener("click", startWork);
@@ -3408,6 +3416,8 @@ function configure() {
     }, 250);
   }, {passive: true});
   window.addEventListener("pagehide", () => {
+    clearTimeout(completedScrollTimer);
+    savePreferences({completedScrollTop});
     clearTimeout(positionTimer);
     if (activeSession && !historyOpen && reader.getAttribute("aria-busy") === "false") rememberWork(readingPosition());
   });
@@ -3429,6 +3439,7 @@ try {
   sessions = sessionStore.sessions;
   if (sessionStore.writable) activeSession = sessions.find(session => session.phase === "active");
   try { preferences = JSON.parse(localStorage.getItem(previewKey)) ?? {}; } catch {}
+  completedScrollTop = Math.max(0, Number(preferences.completedScrollTop) || 0);
   if (sessionStore.writable) {
     try { issueVisit = JSON.parse(sessionStorage.getItem(issueVisitKey)); } catch {}
     applySubmissionReceipts();

@@ -57,6 +57,7 @@ input[type=number] { width: 5em; }
 input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .numbers { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; max-height: 124px; overflow: auto; padding: 3px; }
 .numbers.completed-numbers { max-height: none; overflow: visible; }
+.numbers.scrollable-numbers { max-height: 390px; overflow-y: auto; align-content: start; }
 .numbers button {
   min-inline-size: max(47px, calc(4ch + 10px)); padding-inline: 4px;
   text-align: center; font-variant-numeric: tabular-nums;
