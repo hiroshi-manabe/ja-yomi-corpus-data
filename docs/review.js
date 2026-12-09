@@ -1201,7 +1201,7 @@ function unverifiedNameFootnotes(sentence, text) {
 function knownNameFootnotes(sentence, text) {
   if (!sentence.known_names?.length) return [];
   const units = new Map([...text.querySelectorAll(".unit")].map(box => [box.reviewUnit?.start, box]));
-  return sentence.known_names.flatMap(({span, parts}) => {
+  return sentence.known_names.flatMap(({span, parts, kind}) => {
     const boxes = parts.map(([start, end, reading]) => {
       const box = units.get(start);
       if (box?.reviewUnit?.end === end &&
@@ -1209,7 +1209,7 @@ function knownNameFootnotes(sentence, text) {
     });
     return boxes.every(Boolean) ? [{
       span, anchor: boxes.at(-1), repeatReading: parts.map(part => part[2]).join(""),
-      note_ja: "著名人判定（検索なし）",
+      note_ja: kind === "standard_surname" ? "姓の一般的な読み" : "著名人判定（検索なし）",
     }] : [];
   });
 }
@@ -2281,6 +2281,11 @@ function renderDocument(doc) {
     }
     if (text.classList.contains("missing-ruby") || text.querySelector(".missing-ruby")) {
       row.append(element("p", "読み未取得 · 読みを入れるか、詳細処理・スキップ・除外を指定してください。", "sentence-note missing-ruby-note"));
+    }
+    const sharedReadings = [...new Set((sentence.units ?? []).map(unit => unit.repeated_reading).filter(Boolean))];
+    if (sharedReadings.length) {
+      row.append(element("p", "連動グループの読みを割り振れませんでした（" + sharedReadings.join("、") + "）。",
+        "sentence-note"));
     }
     for (const {word, start, end, anchor} of sentence.readingPoints) {
       footnotes.push({span: [start, end], anchor, note_ja: `${word}：${readingConventions.get(word)}`});
