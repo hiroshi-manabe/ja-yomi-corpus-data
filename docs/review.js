@@ -1934,7 +1934,7 @@ function groupLayouts(units) {
   return JSON.stringify(units.map(unit => unit.surface));
 }
 
-function renderRepeatedExpression(doc, sentence, group, member, footnotes, editing) {
+function renderRepeatedExpression(doc, sentence, group, member, number, footnotes, editing) {
   const box = element("span", undefined, "repeated-expression");
   const units = repeatedUnits(group, member);
   const individual = Boolean(member.edit?.individual);
@@ -1949,8 +1949,9 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
     box.title += " · 元の区切りまたは読みが箇所によって異なります。";
     box.classList.add("reading-review");
   }
-  box.classList.toggle("repeated-individual", individual);
-  box.classList.toggle("stage-change", Boolean(member.edit || group.layouts.length > 1));
+  const baseline = group.defaultUnits ?? member.units;
+  box.classList.toggle("stage-change", group.layouts.length > 1 ||
+    Boolean(member.edit && printUnits(units) !== printUnits(baseline)));
 
   function save(parts, focus, separate = individual) {
     if (!canEdit()) return;
@@ -2059,31 +2060,33 @@ function renderRepeatedExpression(doc, sentence, group, member, footnotes, editi
     });
     box.append(select);
   }
-  if (editing && !individual) {
-    const label = "この箇所だけ別扱い";
+  const numeral = number <= 20 ? String.fromCodePoint(0x2460 + number - 1) : "(" + number + ")";
+  const groupLabel = "連動グループ " + number + " · " + group.surface;
+  const action = individual ? "連動に戻す" : "この箇所だけ別扱い";
+  const label = groupLabel + " · " + action;
+  if (editing) {
     const focus = member.key + ":scope";
-    const detach = button(count + "箇所 ↗", () => save(units, focus, true), label + " · " + scope);
-    detach.className = "repeated-detach";
-    detach.dataset.focus = focus;
-    detach.setAttribute("aria-label", label);
-    box.append(detach);
-  } else if (editing && individual) {
-    const label = "連動に戻す";
-    const focus = member.key + ":scope";
-    const rejoin = button("別扱い", () => {
+    const toggle = button(numeral, () => {
       if (!canEdit()) return;
+      if (!individual) {
+        save(units, focus, true);
+        return;
+      }
       const updated = rejoinRepeated(doc, group, member);
       if (updated.changed && !confirm("この箇所を連動に戻しますか？\n\n" +
           printUnits(units) + " → " + printUnits(updated.units))) return;
       record(member.key, updated.edit);
       draw(focus);
     }, label);
-    rejoin.className = "repeated-detach repeated-rejoin";
-    rejoin.dataset.focus = focus;
-    rejoin.setAttribute("aria-label", label);
-    box.append(rejoin);
-  } else if (individual) {
-    box.append(element("small", "別扱い", "repeated-detach"));
+    toggle.dataset.focus = focus;
+    toggle.setAttribute("aria-label", groupLabel + " · この箇所だけ別扱い");
+    toggle.setAttribute("aria-pressed", String(individual));
+    toggle.className = "repeated-group-marker";
+    box.append(toggle);
+  } else {
+    const scopeMarker = element("span", numeral, "repeated-group-marker");
+    scopeMarker.title = groupLabel + " · " + scope;
+    box.append(scopeMarker);
   }
   return box;
 }
@@ -2151,10 +2154,12 @@ function renderDocument(doc) {
   const documentSkipped = documentAction === "skip" || (doc.skipped && documentAction !== "unskip");
   const linked = new Map();
   if (doc.state === "bulk" && !documentSkipped) {
-    for (const entry of doc.repeated_expressions ?? []) {
+    for (const [i, entry] of (doc.repeated_expressions ?? []).entries()) {
       const group = repeatedGroup(doc, entry, edits);
       if (group.members.length < 2 && !group.members.some(member => member.edit)) continue;
-      for (const member of group.members) linked.set(member.sentence + ":" + member.span[0], {group, member});
+      for (const member of group.members) {
+        linked.set(member.sentence + ":" + member.span[0], {group, member, number: i + 1});
+      }
     }
   }
   for (const original of doc.sentences) {
@@ -2246,7 +2251,8 @@ function renderDocument(doc) {
         const item = linked.get(sentence.number + ":" + unit.start);
         if (item && !replacedText) {
           repeatEnd = item.member.span[1];
-          text.append(renderRepeatedExpression(doc, sentence, item.group, item.member, footnotes, readingEditing));
+          text.append(renderRepeatedExpression(doc, sentence, item.group, item.member, item.number, footnotes,
+            readingEditing));
         } else text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
       }
     } else if (tentative) {
