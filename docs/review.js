@@ -44,6 +44,7 @@ const previewKey = escapedKey + "-preview:" + new URL("./", import.meta.url).pat
 const perPage = 200;
 let mode = "in-progress", queue = "bulk", renderVersion = 0;
 let completedScrollTop = 0, completedScrollTimer;
+let selectionStartEdited = false;
 let showSearch = null, searchQuery = "", preferences = {}, index, notesURL;
 let searchPage = 0, searchVersion = 0, searchTimer, composingQuery = false;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
@@ -191,6 +192,10 @@ function activeEntries({includeHiddenExcluded = false} = {}) {
     (state === "bulk" && doc.state === "excluded" && (includeHiddenExcluded || !$("hide-excluded").checked)));
 }
 
+function selectableEntries(entries = activeEntries()) {
+  return entries.filter(doc => doc.state !== "excluded" && !reserved(doc.number));
+}
+
 function pickerEntries() {
   const entries = activeEntries();
   if (activeSession?.search) return entries.filter(doc => Object.hasOwn(activeSession.search.matches, doc.number));
@@ -316,7 +321,7 @@ function canEdit() {
 
 function selectionDescription(docs) {
   const ranges = [];
-  for (const number of docs.map(doc => displayNumber(doc.number)).sort((a, b) => a - b)) {
+  for (const number of docs.map(doc => doc.display_number ?? displayNumber(doc.number)).sort((a, b) => a - b)) {
     const last = ranges.at(-1);
     if (last && last[1] === number - 1) last[1] = number;
     else ranges.push([number, number]);
@@ -697,8 +702,14 @@ function renderIndex() {
   $("prev-page").disabled = currentPage === 0;
   $("next-page").disabled = currentPage >= pages - 1;
   $("selection-actions").hidden = Boolean(showSearch || searchWork);
+  if (!$("selection-actions").hidden) {
+    const first = selectableEntries(entries)[0];
+    if (!selectionStartEdited) $("selection-start").value = first ? first.display_number ?? first.number : "";
+    $("select-from-button").disabled = !first;
+  }
+  const selection = entries.filter(doc => selected.has(doc.number));
   $("selection-count").textContent = showSearch && !searchWork ? entries.length + " 件の文書が一致" :
-    entries.filter(doc => selected.has(doc.number)).length + " 件選択";
+    selection.length + " 件選択" + (selection.length ? "（文書 " + selectionDescription(selection) + "）" : "");
   $("bulk-count").textContent = index.documents.filter(doc => doc.state === "bulk").length;
   $("detail-count").textContent = index.documents.filter(doc => doc.state === "detail").length;
   return visible;
@@ -2444,6 +2455,7 @@ function resetSearch() {
 }
 
 function updateMode(next, name = queue) {
+  if (mode !== next || queue !== name) selectionStartEdited = false;
   mode = next;
   queue = name;
   resetSearch();
@@ -3295,8 +3307,24 @@ function configure() {
   function nextCount() {
     return Math.min(100, Math.max(1, Math.trunc(Number($("next-count").value)) || 1));
   }
+  function updateSelectionCount() {
+    const limit = nextCount();
+    $("select-from-button").textContent = limit + " 件選択";
+    return limit;
+  }
+  function useSelectionCount() {
+    const limit = updateSelectionCount();
+    $("next-count").value = limit;
+    savePreferences({nextCount: limit});
+    return limit;
+  }
+  updateSelectionCount();
   $("next-count").addEventListener("input", () => {
-    if ($("next-count").validity.valid && $("next-count").value) savePreferences({nextCount: nextCount()});
+    const limit = updateSelectionCount();
+    if ($("next-count").validity.valid && $("next-count").value) savePreferences({nextCount: limit});
+  });
+  $("selection-start").addEventListener("input", event => {
+    selectionStartEdited = Boolean(event.target.value);
   });
   $("in-progress").addEventListener("click", () => changeMode("in-progress"));
   $("completed").addEventListener("click", () => changeMode("completed"));
@@ -3304,12 +3332,24 @@ function configure() {
   $("dictionary-issue").addEventListener("click", prepareDictionaryIssue);
   for (const node of document.querySelectorAll("[data-queue]")) node.addEventListener("click", () => changeMode("in-progress", node.dataset.queue));
   $("select-next").addEventListener("click", () => {
-    const limit = nextCount();
-    $("next-count").value = limit;
-    savePreferences({nextCount: limit});
+    const limit = useSelectionCount();
     navigateSelection(() => {
-      for (const doc of activeEntries().filter(doc => !selected.has(doc.number) && !reserved(doc.number) &&
-        doc.state !== "excluded").slice(0, limit)) selected.add(doc.number);
+      for (const doc of selectableEntries().filter(doc => !selected.has(doc.number)).slice(0, limit)) selected.add(doc.number);
+      draw();
+    });
+  });
+  $("select-from").addEventListener("submit", event => {
+    event.preventDefault();
+    const start = $("selection-start").valueAsNumber;
+    const limit = useSelectionCount();
+    navigateSelection(() => {
+      const range = selectableEntries().filter(doc => (doc.display_number ?? doc.number) >= start).slice(0, limit);
+      if (!range.length) {
+        notice("文書 " + start + " 以降に選択できる文書はありません。");
+        return;
+      }
+      selected.clear();
+      for (const doc of range) selected.add(doc.number);
       draw();
     });
   });

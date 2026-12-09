@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=completed-list-scroll">
-  <script type="module" src="review.js?v=compact-search-index"></script>
+  <link rel="stylesheet" href="style.css?v=queue-start-selection">
+  <script type="module" src="review.js?v=queue-start-selection"></script>
 </head>
 <body>
   <header class="masthead">
@@ -51,15 +51,21 @@
       </form>
       <div class="selection-tools">
         <div id="selection-actions" class="actions">
-          <label>次の <input id="next-count" aria-label="次に選ぶ文書数" type="number" value="5" min="1" max="100"> 件</label>
-          <button id="select-next">選択</button>
-          <button id="clear-selection">選択解除</button>
+          <div class="next-selection">
+            <label>次の <input id="next-count" aria-label="次に選ぶ文書数" type="number" value="5" min="1" max="100"> 件</label>
+            <button id="select-next" type="button">選択</button>
+          </div>
+          <form id="select-from">
+            <label><input id="selection-start" aria-label="選択を開始する文書番号" type="number" min="1" required> から</label>
+            <button id="select-from-button">5 件選択</button>
+          </form>
+          <button id="clear-selection" type="button">選択解除</button>
         </div>
         <form id="jump">
           <label>文書番号 <input id="document-number" type="number" min="1" required></label>
           <button>移動</button>
         </form>
-        <span id="selection-count"></span>
+        <span id="selection-count" role="status"></span>
       </div>
       <div id="numbers" class="numbers" aria-label="文書番号"></div>
       <div id="pagination" class="selection-tools" hidden>
