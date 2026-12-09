@@ -3,7 +3,7 @@ import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeD
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
   learnedBoundaryGroup, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  submissionReservation} from "./review-sessions.js?v=learned-boundaries";
+  submissionReservation} from "./review-sessions.js?v=symbol-review";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -941,7 +941,7 @@ function readingChoice(doc, sentence, unit, indexAt) {
 
 function bindReviewMark(box, doc, sentence, unit, action) {
   const layoutKey = unit.layout ? ":" + JSON.stringify(unit.layout) : "";
-  const key = doc.number + ":" + sentence.number + ":" + unit.start + (action === "mark_kana" ? ":kana-review" : ":number-review") + layoutKey;
+  const key = doc.number + ":" + sentence.number + ":" + unit.start + ":" + action.slice(5) + "-review" + layoutKey;
   const marked = edits.has(key);
   box.classList.add("review-mark-control");
   box.classList.toggle("cleared", marked);
@@ -1026,7 +1026,9 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
   if (!unit.target) {
     appendSurface(box, 0, chars.length);
     const mark = reviewMarkOperation(unit);
-    if (editing && doc.state === "bulk" && mark) bindReviewMark(box, doc, sentence, unit, mark);
+    if (editing && mark && (doc.state === "bulk" || doc.state === "completed" && mark === "mark_symbol")) {
+      bindReviewMark(box, doc, sentence, unit, mark);
+    }
     return box;
   }
   const control = editing ? chooseReading(0) : {
@@ -2236,7 +2238,8 @@ function renderDocument(doc) {
       const item = linked.get(sentence.number + ":" + unit.start);
       return item && (item.member.edit || item.group.layouts.length > 1);
     });
-    const hasReviewPoint = repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
+    const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence).some(([, op]) => isReviewRangeEdit(op.op));
+    const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
       sentence.hiraganaLookalikes.size ||
@@ -2365,7 +2368,7 @@ function renderDocument(doc) {
         rangeEditors.append(revert);
         row.append(detailComment(doc, sentence));
       }
-    } else if (!detail && annotationEditing && !completed) {
+    } else if (annotationEditing) {
       const ranges = bulkClearedRanges(doc, sentence,
         [...text.querySelectorAll(".unit")].map(node => node.reviewUnit).filter(Boolean));
       if (ranges.childElementCount) row.append(ranges);
@@ -2581,7 +2584,7 @@ async function showActiveWork() {
 }
 
 const returnedLabels = {
-  reading: "読みの変更", clear: "読みの取り消し", mark_kana: "詳細処理へ", mark_number: "詳細処理へ",
+  reading: "読みの変更", clear: "読みの取り消し", mark_kana: "詳細処理へ", mark_number: "詳細処理へ", mark_symbol: "詳細処理へ",
   skip: "スキップ", unskip: "スキップ解除", exclude: "除外", replace_units: "文の編集",
   replace_range: "範囲の編集", resolve_boundary: "区切りの選択", join_dictionary_boundaries: "辞書の区切りを結合",
   split_reading: "読みの分割", keep_kana_boundary: "区切りを維持", review_comment: "コメント", revert: "元に戻す",

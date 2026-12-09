@@ -55,7 +55,7 @@ const skipped = row => row.status.startsWith("skip_");
 const sentenceIn = (doc, number) => doc?.sentences.find(row => row.number === number && row.status !== "excluded");
 const spanUnit = (units, [start, end]) => units.find(unit => unit.start === start && unit.end === end);
 const sameSpan = (first, second) => first?.[0] === second?.[0] && first?.[1] === second?.[1];
-export const isReviewRangeEdit = action => ["clear", "mark_kana", "mark_number"].includes(action);
+export const isReviewRangeEdit = action => ["clear", "mark_kana", "mark_number", "mark_symbol"].includes(action);
 
 export function missingRequiredRuby(unit) {
   if (unit.reading || unit.surface === "〇" ||
@@ -117,6 +117,7 @@ export function reviewMarkOperation(unit) {
   if (!unit || unit.target) return null;
   if (!unit.reading && /^[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?$/u.test(unit.surface)) return "mark_number";
   if (unit.reading && /^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface)) return "mark_kana";
+  if (!unit.reading && /^[\p{P}\p{S}\p{M}]+$/u.test(unit.surface) && /[\p{P}\p{S}]/u.test(unit.surface)) return "mark_symbol";
   return null;
 }
 
