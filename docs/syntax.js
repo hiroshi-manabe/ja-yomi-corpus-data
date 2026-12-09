@@ -137,15 +137,21 @@ export function allocateRangeReadings(surfaces, reference, words) {
   return result?.ways === 1 ? result.readings : null;
 }
 
-export function searchMatcher(query) {
-  if (!query.includes(" ") && !query.includes("/") && !query.includes("\\")) {
-    return sentence => sentence.status !== "excluded" && sentence.text.includes(query);
+export function indexedSearch(query) {
+  if (!/[ /\\]/u.test(query)) {
+    return {layer: "text", matches: text => text.includes(query)};
   }
   const wanted = parseUnits(query);
-  return sentence => {
-    if (sentence.status === "excluded" || !wanted.length) return false;
-    const actual = sentence.units || [];
-    return actual.some((_, start) => wanted.every((unit, i) => actual[start + i]?.surface === unit.surface &&
-      (!unit.reading || actual[start + i]?.reading === unit.reading)));
+  return {
+    layer: "tokens",
+    matches: actual => wanted.length > 0 && actual.some((_, start) =>
+      wanted.every((unit, i) => actual[start + i]?.[0] === unit.surface &&
+        (!unit.reading || actual[start + i][1] === unit.reading))),
   };
+}
+
+export function searchMatcher(query) {
+  const {layer, matches} = indexedSearch(query);
+  return sentence => sentence.status !== "excluded" && matches(layer === "text" ? sentence.text :
+    (sentence.units ?? []).map(unit => [unit.surface, unit.reading]));
 }

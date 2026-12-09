@@ -1,4 +1,4 @@
-import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compatibility-symbol-ruby";
+import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compact-search-index";
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
@@ -3179,19 +3179,51 @@ async function returnToEditing() {
   }
 }
 
+const searchShardCache = new Map();
+
+function loadSearchShard(path) {
+  if (!searchShardCache.has(path)) {
+    const request = fetch(path, {cache: "force-cache"}).then(response => {
+      if (!response.ok) throw new Error("検索データを読み込めませんでした。ページを再読み込みしてください。");
+      return response.json();
+    }).catch(error => {
+      searchShardCache.delete(path);
+      throw error;
+    });
+    searchShardCache.set(path, request);
+  }
+  return searchShardCache.get(path);
+}
+
 async function searchCompleted(query, {restore = false, version = cancelSearch()} = {}) {
   const feedback = $("search-feedback");
   try {
-    const matches = searchMatcher(query);
+    const {layer, matches} = indexedSearch(query);
     feedback.textContent = "検索中です。";
     const hits = new Map();
-    const entries = index.documents.filter(doc => doc.state === "completed");
-    for (let i = 0; i < entries.length; i += 12) {
-      const batch = await Promise.all(entries.slice(i, i + 12).map(doc => loadDoc(doc.number)));
-      if (version !== searchVersion || activeSession) return;
-      for (const doc of batch) {
-        const ids = new Set(doc.sentences.filter(matches).map(sentence => sentence.number));
-        if (ids.size) hits.set(doc.number, ids);
+    const currentSearch = () => version === searchVersion && !activeSession;
+    const paths = index.search_shards?.[layer];
+    if (paths) {
+      for (let i = 0; i < paths.length; i += 12) {
+        const shards = await Promise.all(paths.slice(i, i + 12).map(loadSearchShard));
+        if (!currentSearch()) return;
+        for (const shard of shards) {
+          for (const [number, sentences] of shard) {
+            const ids = new Set(sentences.filter(([, value]) => matches(value)).map(([id]) => id));
+            if (ids.size) hits.set(number, ids);
+          }
+        }
+      }
+    } else {
+      const matchSentence = searchMatcher(query);
+      const entries = index.documents.filter(doc => doc.state === "completed");
+      for (let i = 0; i < entries.length; i += 12) {
+        const batch = await Promise.all(entries.slice(i, i + 12).map(doc => loadDoc(doc.number)));
+        if (!currentSearch()) return;
+        for (const doc of batch) {
+          const ids = new Set(doc.sentences.filter(matchSentence).map(sentence => sentence.number));
+          if (ids.size) hits.set(doc.number, ids);
+        }
       }
     }
     showSearch = hits;
