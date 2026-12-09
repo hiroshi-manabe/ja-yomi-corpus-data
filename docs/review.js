@@ -1005,6 +1005,10 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     box.title = reasons.join(" / ") + " · " + unit.start + "–" + unit.end;
   }
   if (unit.review.length) box.classList.add("reading-review");
+  if (unit.review.includes("human_rendaku_conflict")) {
+    box.title = [box.title, "同じ区切り・表記で確認済みの連濁の判断が分かれています。"]
+      .filter(Boolean).join(" · ");
+  }
   const missingReading = missingRequiredRuby(unit);
   if (missingReading) box.title = [box.title, "要確認（読み未取得）"].filter(Boolean).join(" · ");
   if (!unit.target) {
