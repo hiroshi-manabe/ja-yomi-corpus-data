@@ -6,7 +6,7 @@
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
   <link rel="stylesheet" href="style.css?v=linked-reading-cycle">
-  <script type="module" src="review.js?v=linked-reading-cycle"></script>
+  <script type="module" src="review.js?v=dictionary-queue"></script>
 </head>
 <body>
   <header class="masthead">
@@ -15,7 +15,7 @@
       <nav aria-label="表示モード">
         <button id="in-progress" aria-pressed="true">処理中</button>
         <button id="completed" aria-pressed="false">処理済み</button>
-        <button id="dictionary-history-tab" aria-pressed="false">辞書登録履歴</button>
+        <button id="dictionary-history-tab" aria-pressed="false">辞書登録履歴 <span id="dictionary-history-badge" class="dictionary-history-alert" hidden></span></button>
       </nav>
     </div>
   </header>
