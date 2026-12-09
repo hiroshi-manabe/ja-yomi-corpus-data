@@ -152,6 +152,7 @@ export function editReplayBase(doc, edit) {
   }
   if (edit.op === "replace_range") {
     const units = unitsIn(row, edit.span).map(unit => [unit.start, unit.end, unit.surface, unit.reading]);
+    if (edit.learned_boundary) return JSON.stringify([units, row.learned_boundaries?.find(choice => sameSpan(choice.span, edit.span))]);
     return JSON.stringify(edit.group ? [units, doc.repeated_expressions?.find(group => group.surface === edit.group)] : units);
   }
   if (["split_reading", "keep_kana_boundary"].includes(edit.op)) {
@@ -197,7 +198,9 @@ function replayableEdit(edit, doc, previous) {
     case "replace_units": return edit.units.map(unit => unit.surface).join("") === row.text;
     case "revert": return Boolean(row.direct_edits);
     case "review_comment": return doc.state === "detail" && Boolean(row.detail?.length);
-    case "replace_range": return edit.group ? doc.state === "bulk" && doc.repeated_expressions?.some(group =>
+    case "replace_range": return edit.learned_boundary ? doc.state === "bulk" &&
+      row.learned_boundaries?.some(choice => sameSpan(choice.span, edit.span)) :
+      edit.group ? doc.state === "bulk" && doc.repeated_expressions?.some(group =>
       group.surface === edit.group && group.occurrences.some(([sentence, ...span]) =>
         sentence === edit.sentence && sameSpan(span, edit.span))) :
       doc.state === "detail" && row.detail?.some(note => sameSpan(note.span, edit.span));
@@ -333,6 +336,16 @@ export function repeatedUnits(group, member) {
   return member.edit?.units ?? group.defaultUnits ?? member.units;
 }
 
+export function learnedBoundaryGroup(doc, row, choice, edits) {
+  const units = unitsIn(row, choice.span);
+  if (units[0]?.start !== choice.span[0] || units.at(-1)?.end !== choice.span[1]) return null;
+  const key = doc.number + ":" + row.number + ":" + choice.span[0] + ":repeated";
+  const member = {sentence: row.number, span: choice.span, key, units, edit: edits.get(key)};
+  const group = {learned: true, surface: units.map(unit => unit.surface).join(""), defaultUnits: units,
+    members: [member], layouts: [units, ...choice.alternatives], suggestedLayouts: []};
+  return {group, member};
+}
+
 export function repeatedReadingCandidates(layouts, start, end, base) {
   const readings = new Map();
   for (const layout of layouts) {
@@ -356,7 +369,8 @@ export function repeatedReadingCandidates(layouts, start, end, base) {
 function repeatedOperation(doc, group, member, units, individual) {
   return {
     op: "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,
-    group: group.surface, individual, units: units.map(({surface, reading}) => ({surface, reading})),
+    ...(group.learned ? {learned_boundary: true} : {group: group.surface, individual}),
+    units: units.map(({surface, reading}) => ({surface, reading})),
   };
 }
 

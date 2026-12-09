@@ -2,8 +2,8 @@ import {allocateRangeReadings, allowsNoReading, hiragana, katakana, parseUnits, 
 import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
-  rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  submissionReservation} from "./review-sessions.js?v=linked-reading-cycle";
+  learnedBoundaryGroup, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
+  submissionReservation} from "./review-sessions.js?v=learned-boundaries";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1943,7 +1943,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   const units = repeatedUnits(group, member);
   const individual = Boolean(member.edit?.individual);
   const count = group.members.filter(item => !item.edit?.individual).length;
-  const scope = individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
+  const scope = group.learned ? "過去の区切りを適用" : individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
   const choices = [...group.layouts, ...group.suggestedLayouts.map(item => item.parts)];
   const layouts = new Map(choices.map(layout => [groupLayouts(layout), layout]));
   const currentCuts = splitOffsets(units);
@@ -1959,7 +1959,9 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
 
   function save(parts, focus, separate = individual) {
     if (!canEdit()) return;
-    for (const [key, op] of repeatedChanges(doc, group, member, parts, separate)) storeEdit(key, op);
+    for (const [key, op] of repeatedChanges(doc, group, member, parts, separate)) {
+      storeEdit(key, group.learned && printUnits(parts) === printUnits(baseline) ? null : op);
+    }
     rememberWork();
     draw(focus);
   }
@@ -2064,6 +2066,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     });
     box.append(select);
   }
+  if (group.learned) return box;
   const numeral = number <= 20 ? String.fromCodePoint(0x2460 + number - 1) : "(" + number + ")";
   const groupLabel = "連動グループ " + number + " · " + group.surface;
   const action = individual ? "連動に戻す" : "この箇所だけ別扱い";
@@ -2163,6 +2166,13 @@ function renderDocument(doc) {
       if (group.members.length < 2 && !group.members.some(member => member.edit)) continue;
       for (const member of group.members) {
         linked.set(member.sentence + ":" + member.span[0], {group, member, number: i + 1});
+      }
+    }
+    for (const row of doc.sentences) {
+      if (row.status !== "draft" || edits.get(doc.number + ":" + row.number + ":scope")?.op === "skip") continue;
+      for (const choice of row.learned_boundaries ?? []) {
+        const item = learnedBoundaryGroup(doc, row, choice, edits);
+        if (item) linked.set(row.number + ":" + choice.span[0], item);
       }
     }
   }
@@ -2977,7 +2987,7 @@ async function prepareIssue(event) {
     }
     for (const {layout, replayBase, ...op} of edits.values()) {
       const scope = op.doc + ":" + op.sentence;
-      if ((layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op) || op.group) &&
+      if ((layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op) || op.group || op.learned_boundary) &&
           (edits.get(op.doc + ":0:scope")?.op === "skip" || edits.get(scope + ":scope")?.op === "skip")) continue;
       if (isAnnotationEdit(op) && replacements.has(scope)) {
         if (op.op === "replace_units") operations.push(...replacements.get(scope), op);
