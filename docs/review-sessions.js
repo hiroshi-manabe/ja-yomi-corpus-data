@@ -1,4 +1,4 @@
-import {requiresReading} from "./syntax.js?v=compatibility-symbol-ruby";
+import {allocateRangeReadings, requiresReading} from "./syntax.js?v=compatibility-symbol-ruby";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
@@ -121,6 +121,23 @@ export function reviewMarkOperation(unit) {
   return null;
 }
 
+export function isDictionaryCandidateUnit(row, unit) {
+  return Boolean(unit?.reading && row.dictionary?.some(badge =>
+    ["candidate", "proposed"].includes(badge.kind) && badge.span[0] === unit.start && badge.span[1] === unit.end &&
+    badge.surface === unit.surface && badge.reading === unit.reading));
+}
+
+export function allocateCandidateSplit(unit, cuts, reading, words) {
+  const chars = [...unit.surface];
+  const edges = [0, ...cuts, chars.length];
+  const surfaces = cuts.concat(chars.length).map((end, i) => chars.slice(edges[i], end).join(""));
+  const reference = unit.split_suggestions?.find(option =>
+    option.units.map(part => part.reading ?? "").join("") === reading &&
+    option.units.map(part => part.surface).join("") === unit.surface)?.units ?? [{surface: unit.surface, reading}];
+  const readings = allocateRangeReadings(surfaces, reference, words);
+  return readings && surfaces.map((surface, i) => ({surface, reading: readings[i]}));
+}
+
 function availableRow(row) {
   return row?.restorable ? {...row, ...row.restorable} : row;
 }
@@ -159,6 +176,11 @@ export function editReplayBase(doc, edit) {
   if (["split_reading", "keep_kana_boundary"].includes(edit.op)) {
     const unit = spanUnit(units, edit.span);
     return JSON.stringify([unit?.surface, unit?.reading, unit?.split_suggestions?.[edit.choice]]);
+  }
+  if (edit.op === "split_dictionary_candidate") {
+    const unit = spanUnit(units, edit.span);
+    const available = unit?.reading === edit.reading || unit?.choices?.some(choice => choice.reading === edit.reading);
+    return JSON.stringify([unit?.surface, unit?.reading, Boolean(available), isDictionaryCandidateUnit(row, unit)]);
   }
   if (edit.op === "join_dictionary_boundaries") {
     return JSON.stringify(row.dictionary_joins?.filter(choice => edit.cuts.includes(choice.cut)) ?? []);
@@ -207,6 +229,8 @@ function replayableEdit(edit, doc, previous) {
       doc.state === "detail" && row.detail?.some(note => sameSpan(note.span, edit.span));
     case "join_dictionary_boundaries":
       return doc.state === "bulk" && edit.cuts.every(cut => row.dictionary_joins?.some(join => join.cut === cut));
+    case "split_dictionary_candidate":
+      return doc.state === "bulk" && isDictionaryCandidateUnit(available, spanUnit(units, edit.span));
     case "split_reading":
     case "keep_kana_boundary": {
       const option = spanUnit(units, edit.span)?.split_suggestions?.[edit.choice];
@@ -475,7 +499,7 @@ export function freezeDictionaryVotes(votes, docs) {
 
 export const isAnnotationEdit = op =>
   isReviewRangeEdit(op.op) || ["replace_range", "replace_units", "reading", "split_reading", "keep_kana_boundary", "resolve_boundary",
-    "join_dictionary_boundaries", "revert"].includes(op.op);
+    "split_dictionary_candidate", "join_dictionary_boundaries", "revert"].includes(op.op);
 
 export function prepareSubmission(session, selected, edits, candidateKeys = new Set(), votes = new Map()) {
   const commenting = new Set(edits.filter(op => op.op === "review_comment").map(op => op.doc + ":" + op.sentence));

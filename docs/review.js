@@ -1,9 +1,9 @@
 import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compact-search-index";
-import {candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
-  firstMissingRuby, isAnnotationEdit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
+import {allocateCandidateSplit, candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
+  firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
   learnedBoundaryGroup, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  submissionReservation} from "./review-sessions.js?v=symbol-review";
+  submissionReservation} from "./review-sessions.js?v=dictionary-candidate-splits";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1365,7 +1365,7 @@ function readingSplits(unit, state) {
 function splitWithdrawsCandidate(doc, row, entry) {
   const split = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":split");
   const grouped = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":repeated");
-  return (split?.op === "split_reading" && split.span[1] === entry.span[1]) ||
+  return (["split_reading", "split_dictionary_candidate"].includes(split?.op) && split.span[1] === entry.span[1]) ||
     (grouped?.span[1] === entry.span[1] && grouped.units.length > 1);
 }
 
@@ -1399,11 +1399,62 @@ function combineSplitParts(left, right) {
     choices: ruby.length ? [{reading, ruby}] : []};
 }
 
-function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
-  const options = readingSplits(unit, doc.state);
-  if (!options.length) return renderUnit(doc, sentence, unit, editing, footnotes);
+function renderCandidateSplit(doc, sentence, unit, editing, footnotes) {
   const scope = doc.number + ":" + sentence.number;
   const key = scope + ":" + unit.start + ":split";
+  const split = editing ? edits.get(key) : null;
+  const current = edits.get(scope + ":" + unit.start);
+  const reading = split?.reading ?? (current?.op === "reading" ? current.reading : unit.reading);
+  const chars = [...unit.surface];
+  const active = split?.cuts ?? [];
+  const canToggle = editing && reading && edits.get(doc.number + ":0:scope")?.op !== "skip" &&
+    edits.get(scope + ":scope")?.op !== "skip";
+  function marker(cut) {
+    const selected = active.includes(cut);
+    const mark = selected ? "/" : "=";
+    const label = "辞書候補の分割 · " + chars.slice(0, cut).join("") + "｜" + chars.slice(cut).join("");
+    if (!canToggle) return element("span", mark, "tentative-separator");
+    const focus = key + ":cut:" + cut;
+    const node = button(mark, () => {
+      const cuts = (selected ? active.filter(at => at !== cut) : [...active, cut]).sort((a, b) => a - b);
+      const parts = cuts.length && allocateCandidateSplit(unit, cuts, reading, doc.split_readings ?? {});
+      record(key, cuts.length ? {op: "split_dictionary_candidate", doc: doc.number, sentence: sentence.number,
+        span: [unit.start, unit.end], prior: unit.reading, cuts, reading, ...(parts ? {units: parts} : {})} : null);
+      draw(focus);
+    }, label);
+    node.className = "boundary-join-toggle reading-split-toggle";
+    node.dataset.focus = focus;
+    node.setAttribute("aria-label", label);
+    node.setAttribute("aria-pressed", String(selected));
+    return node;
+  }
+  const marks = chars.slice(1).map((_, index) => index + 1);
+  if (!split) return renderUnit(doc, sentence, unit, editing, footnotes, marks.map(cut => ({cut, node: marker(cut)})));
+  const fragment = document.createDocumentFragment();
+  const edges = [0, ...active, chars.length];
+  for (const [i, end] of edges.slice(1).entries()) {
+    const start = edges[i];
+    if (start) fragment.append(marker(start));
+    const surface = chars.slice(start, end).join("");
+    const assigned = split.units?.[i]?.reading ?? null;
+    const markers = marks.filter(cut => start < cut && cut < end).map(cut => ({cut: cut - start, node: marker(cut)}));
+    const target = Boolean(assigned && requiresReading(surface));
+    const ruby = target ? [[0, end - start, assigned]] : [];
+    fragment.append(renderUnit(doc, sentence, {surface, start: unit.start + start, end: unit.start + end,
+      reading: assigned, ruby, choices: [], target, changes: ["Boundary correction"], review: []}, false, footnotes, markers));
+  }
+  return fragment;
+}
+
+function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
+  const scope = doc.number + ":" + sentence.number;
+  const key = scope + ":" + unit.start + ":split";
+  const options = readingSplits(unit, doc.state);
+  if (doc.state === "bulk" && [...unit.surface].length > 1 && !options.some(option => option.required) &&
+      isDictionaryCandidateUnit(sentence, unit) && edits.get(key)?.op !== "split_reading") {
+    return renderCandidateSplit(doc, sentence, unit, editing, footnotes);
+  }
+  if (!options.length) return renderUnit(doc, sentence, unit, editing, footnotes);
   const canToggle = editing && edits.get(doc.number + ":0:scope")?.op !== "skip" &&
     edits.get(scope + ":scope")?.op !== "skip";
   const decision = canToggle ? edits.get(key) : null;
@@ -1585,7 +1636,7 @@ function renderDictionaryBoundaries(doc, sentence, editing, footnotes) {
     }
     if (cuts.length) {
       fragment.append(renderUnit(doc, sentence, {...unit, layout: {dictionary: cuts}}, editing, footnotes, markers));
-    } else if (offered.has(unit.start) || offered.has(unit.end)) {
+    } else if (!isDictionaryCandidateUnit(sentence, unit) && (offered.has(unit.start) || offered.has(unit.end))) {
       fragment.append(renderUnit(doc, sentence, unit, editing, footnotes));
     } else {
       fragment.append(renderReadingSplit(doc, sentence, unit, editing, footnotes));
@@ -1665,6 +1716,12 @@ function bulkClearedRanges(doc, sentence, units) {
   for (const {start, end} of ranges) {
     box.append(element("div", "詳細処理の範囲 " + source.slice(start, end).join("")));
   }
+  for (const [key, op] of edits) {
+    if (key.startsWith(prefix) && op.op === "split_dictionary_candidate" && !op.units) {
+      box.append(element("div", "詳細処理の範囲 " + source.slice(...op.span).join("") +
+        " · 読みを割り振れません（" + hiragana(op.reading) + "）"));
+    }
+  }
   return box;
 }
 
@@ -1734,7 +1791,7 @@ function confirmRegistrationBoundaryChange() {
   });
 }
 
-function detailRangeEditor(doc, sentence, span, onChange) {
+function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, original_reading: originalReading}, onChange) {
   const key = doc.number + ":" + sentence.number + ":" + span[0] + ":review-range";
   const saved = edits.get(key);
   const box = element("div", undefined, "detail-range");
@@ -1749,6 +1806,13 @@ function detailRangeEditor(doc, sentence, span, onChange) {
   const baseline = saved?.units ?? original;
   const units = structuredClone(baseline);
   const draft = editors.get(key) ?? {units, reference: structuredClone(units), register: saved?.register ?? []};
+  if (!saved && !editors.has(key) && preferred && preferred.join("") === chars.join("") &&
+      JSON.stringify(preferred) !== JSON.stringify(original.map(unit => unit.surface))) {
+    const readings = allocateRangeReadings(preferred, original, doc.split_readings ?? {});
+    draft.units = preferred.map((surface, i) => ({surface, reading: readings?.[i] ?? null}));
+    draft.warning = "読みを確認してください。";
+    editors.set(key, draft);
+  }
   draft.register ??= [];
   const validUnits = () => {
     let start = span[0];
@@ -1848,7 +1912,8 @@ function detailRangeEditor(doc, sentence, span, onChange) {
       item.append(label, registration, existing);
       rows.append(item);
     }
-    box.append(markers, rows, element("small", "元の読み " + draft.reference.map(unit => unit.reading ?? "").join("")),
+    box.append(markers, rows, element("small", "元の読み " +
+      (originalReading ?? draft.reference.map(unit => unit.reading ?? "").join(""))),
       status);
   }
   render();
@@ -1979,7 +2044,9 @@ function groupLayouts(units) {
 function renderRepeatedExpression(doc, sentence, group, member, number, footnotes, editing) {
   const box = element("span", undefined, "repeated-expression");
   const units = repeatedUnits(group, member);
-  const individual = Boolean(member.edit?.individual);
+  const splitKey = doc.number + ":" + sentence.number + ":" + member.span[0] + ":split";
+  const candidateSplit = edits.get(splitKey)?.op === "split_dictionary_candidate";
+  const individual = Boolean(member.edit?.individual || candidateSplit);
   const count = group.members.filter(item => !item.edit?.individual).length;
   const scope = group.learned ? "過去の区切りを適用" : individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
   const choices = [...group.layouts, ...group.suggestedLayouts.map(item => item.parts)];
@@ -2052,8 +2119,13 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     return node;
   }
 
+  const whole = member.units.length === 1 && member.units[0];
+  const free = !group.learned && whole && isDictionaryCandidateUnit(sentence, whole) &&
+    (!member.edit || candidateSplit) &&
+    [...whole.surface].length > 1 && !readingSplits(whole, doc.state).some(option => option.required);
+  if (free) box.append(renderCandidateSplit(doc, sentence, whole, editing, footnotes));
   let offset = 0;
-  for (const [i, part] of units.entries()) {
+  for (const [i, part] of free ? [] : units.entries()) {
     const start = member.span[0] + offset;
     const end = start + [...part.surface].length;
     const source = member.units.find(unit => unit.start === start && unit.end === end && unit.reading === part.reading);
@@ -2083,7 +2155,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     offset = end - member.span[0];
     if (currentCuts.includes(offset)) box.append(marker(offset));
   }
-  if (editing && layouts.size > 1 && [...layouts.values()].some(layout => {
+  if (!free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
     const cuts = splitOffsets(layout);
     const union = [...new Set([...cuts, ...currentCuts])].sort((a, b) => a - b);
     const distance = union.filter(cut => cuts.includes(cut) !== currentCuts.includes(cut)).length;
@@ -2113,6 +2185,11 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const focus = member.key + ":scope";
     const toggle = button(numeral, () => {
       if (!canEdit()) return;
+      if (candidateSplit) {
+        record(splitKey, null);
+        draw(focus);
+        return;
+      }
       if (!individual) {
         save(units, focus, true);
         return;
@@ -2262,7 +2339,8 @@ function renderDocument(doc) {
       const item = linked.get(sentence.number + ":" + unit.start);
       return item && (item.member.edit || item.group.layouts.length > 1);
     });
-    const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence).some(([, op]) => isReviewRangeEdit(op.op));
+    const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence)
+      .some(([, op]) => isReviewRangeEdit(op.op) || op.op === "split_dictionary_candidate");
     const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
@@ -2384,7 +2462,7 @@ function renderDocument(doc) {
             row.append(line);
           }
         }
-        if (annotationEditing && item.span) rangeEditors.append(detailRangeEditor(doc, sentence, item.span, refreshRevert));
+        if (annotationEditing && item.span) rangeEditors.append(detailRangeEditor(doc, sentence, item, refreshRevert));
       }
       if (annotationEditing) {
         if (editors.has(editKey) || edits.get(editKey)?.units) rangeEditors.append(editorView(doc, sentence));
@@ -2612,6 +2690,7 @@ const returnedLabels = {
   skip: "スキップ", unskip: "スキップ解除", exclude: "除外", replace_units: "文の編集",
   replace_range: "範囲の編集", resolve_boundary: "区切りの選択", join_dictionary_boundaries: "辞書の区切りを結合",
   split_reading: "読みの分割", keep_kana_boundary: "区切りを維持", review_comment: "コメント", revert: "元に戻す",
+  split_dictionary_candidate: "辞書候補の分割",
   approve_bulk: "一括処理の確認", approve_details: "詳細処理の確認",
 };
 const returnedReasons = {
@@ -3014,6 +3093,9 @@ async function prepareIssue(event) {
     const candidateKeys = new Set(bulk.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed" && !alreadyRegistered(entry)).map(dictionaryKey))));
     const operations = [], layoutReadings = [], dictionaryJoins = new Map();
+    const candidateSplits = [...edits.values()].filter(op => op.op === "split_dictionary_candidate");
+    const overlapsCandidateSplit = op => candidateSplits.some(split => split.doc === op.doc && split.sentence === op.sentence &&
+      split.span[0] < op.span[1] && op.span[0] < split.span[1]);
     const replacements = new Map([...edits.values()].filter(op => op.op === "replace_units")
       .map(op => [op.doc + ":" + op.sentence, []]));
     for (const {replayBase, ...op} of edits.values()) {
@@ -3026,8 +3108,10 @@ async function prepareIssue(event) {
     }
     for (const {layout, replayBase, ...op} of edits.values()) {
       const scope = op.doc + ":" + op.sentence;
-      if ((layout || ["split_reading", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op) || op.group || op.learned_boundary) &&
+      if ((layout || ["split_reading", "split_dictionary_candidate", "keep_kana_boundary", "join_dictionary_boundaries"].includes(op.op) ||
+          op.group || op.learned_boundary) &&
           (edits.get(op.doc + ":0:scope")?.op === "skip" || edits.get(scope + ":scope")?.op === "skip")) continue;
+      if ((op.group || op.learned_boundary) && overlapsCandidateSplit(op)) continue;
       if (isAnnotationEdit(op) && replacements.has(scope)) {
         if (op.op === "replace_units") operations.push(...replacements.get(scope), op);
         continue;
@@ -3040,7 +3124,8 @@ async function prepareIssue(event) {
         const selectedJoin = cut => edits.has(dictionaryJoinKey(scope, cut));
         const active = layout.rule ? Boolean(activeSession.boundaryJoins?.includes(layout.rule)) === layout.join :
           layout.dictionary ? layout.dictionary.every(selectedJoin) && !op.span.some(selectedJoin) :
-            (split?.choice ?? null) === layout.choice && String(split?.cuts ?? "") === String(layout.cuts ?? "");
+            split?.op !== "split_dictionary_candidate" &&
+              (split?.choice ?? null) === layout.choice && String(split?.cuts ?? "") === String(layout.cuts ?? "");
         if (active) layoutReadings.push(op);
       } else if (!((op.op === "reading" || isReviewRangeEdit(op.op)) && (edits.has(scope + ":" + op.span[0] + ":split") ||
           op.span.some(cut => edits.has(dictionaryJoinKey(scope, cut)))))) {
@@ -3066,7 +3151,8 @@ async function prepareIssue(event) {
       if (edits.get(doc.number + ":0:scope")?.op === "skip") continue;
       for (const entry of doc.repeated_expressions ?? []) {
         const group = repeatedGroup(doc, entry, edits);
-        operations.push(...repeatedDefaults(doc, group).filter(op => !replacements.has(op.doc + ":" + op.sentence)));
+        operations.push(...repeatedDefaults(doc, group)
+          .filter(op => !replacements.has(op.doc + ":" + op.sentence) && !overlapsCandidateSplit(op)));
       }
     }
     operations.push(...dictionaryJoins.values(), ...layoutReadings);
