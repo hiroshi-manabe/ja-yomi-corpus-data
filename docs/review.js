@@ -1,9 +1,9 @@
-import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compact-search-index";
+import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=latin-word-readings";
 import {allocateCandidateSplit, candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
   learnedBoundaryGroup, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=returned-submissions";
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=latin-word-readings";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");

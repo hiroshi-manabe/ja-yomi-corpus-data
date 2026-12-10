@@ -1,4 +1,4 @@
-import {allocateRangeReadings, requiresReading} from "./syntax.js?v=compatibility-symbol-ruby";
+import {allocateRangeReadings, requiresReading} from "./syntax.js?v=latin-word-readings";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 

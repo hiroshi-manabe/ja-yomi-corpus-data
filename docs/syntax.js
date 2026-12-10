@@ -70,13 +70,14 @@ export function validReading(unit) {
   if (repetition && unit.reading === katakana(repetition[1]).repeat(2)) return true;
   const written = unit.surface.replace(/[〜～ーｰ]+/gu, "ー").split(compatibilitySymbol)
     .map((part, index) => index % 2 ? part : katakana(part)).join("");
-  const letters = [...written];
+  // A Latin word can have a Japanese reading shorter than its spelling.
+  const pieces = written.match(/\p{Script=Latin}[\p{Script=Latin}\p{M}]*(?:['’]\p{Script=Latin}[\p{Script=Latin}\p{M}]*)*|./gsu) ?? [];
   const memo = new Map();
   function match(i, j) {
-    if (i === letters.length) return j === unit.reading.length;
+    if (i === pieces.length) return j === unit.reading.length;
     const key = i + ":" + j;
     if (memo.has(key)) return memo.get(key);
-    const next = letters[i];
+    const next = pieces[i];
     let ok;
     if (kana.test(next)) {
       ok = j < unit.reading.length && anchorsMatch(next, unit.reading[j]) && match(i + 1, j + 1);
