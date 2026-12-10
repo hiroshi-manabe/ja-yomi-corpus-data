@@ -282,6 +282,9 @@ a { color: var(--accent); }
 .detail-editors:disabled { opacity: .48; }
 
 #returned-review fieldset { margin-block: 1rem; min-width: 0; }
+#returned-list .returned-awaiting { color: var(--muted); font-size: .9rem; padding-block: .2rem; }
+.returned-awaiting a { color: inherit; }
+.returned-awaiting button { min-height: 28px; }
 #returned-review textarea { display: block; width: 100%; max-width: 100%; }
 #returned-review [hidden] { display: none; }
 .return-operation { border-block-start: 1px solid #8885; margin-block-start: .75rem; padding-block-start: .75rem; }

@@ -3,7 +3,7 @@ import {allocateCandidateSplit, candidateKey, dictionaryVotes, editReplayBase, e
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
   learnedBoundaryGroup, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  submissionReservation} from "./review-sessions.js?v=dictionary-candidate-splits";
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=returned-submissions";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -376,7 +376,13 @@ function renderWorkControls() {
 }
 
 function renderSavedSessions() {
-  const saved = sessions.filter(session => session.id !== activeSession?.id);
+  const saved = sessions.filter(session => {
+    if (session.id === activeSession?.id) return false;
+    const parent = session.payload?.return_of;
+    const receipt = index.submission_receipts?.[parent];
+    return !(session.phase === "submitted" && receipt &&
+      returnedReviewState(parent, receipt, [session]).waiting.length);
+  });
   $("saved-sessions").hidden = !saved.length;
   $("session-list").replaceChildren(...saved.map(session => {
     const row = element("li", undefined, "toolbar");
@@ -386,7 +392,7 @@ function renderSavedSessions() {
     const history = session.payload?.format === historyIssueFormat;
     const phase = {prepared: "イシュー準備済み", submitted: "提出済み · 取り込み待ち",
                    rejected: "イシューを取り込めませんでした", active: "作業中", paused: "中断中"}[session.phase];
-    const name = phase + (history ? " · 辞書登録履歴" : " · 文書 " + selectionDescription(session.docs));
+    const name = phase + " · " + submissionScope(session);
     const label = element("div", name, "session-label");
     if (session.receipt?.reason) label.append(element("small", session.receipt.reason));
     if (history && !submitted && staleIssue(session)) label.append(element("small", "辞書の状態が更新されました"));
@@ -2710,16 +2716,34 @@ function renderReturnedIssues() {
   const items = Object.entries(index.submission_receipts ?? {}).filter(([, receipt]) =>
     receipt.status === "returned" && receipt.returned?.some(item => !item.child));
   $("returned-issues").hidden = !items.length;
-  $("returned-list").replaceChildren(...items.map(([submission, receipt]) => {
-    const count = receipt.returned.filter(item => !item.child).length;
-    const row = element("li", undefined, "toolbar");
-    const link = element("a", "#" + receipt.issue + " 元のイシュー");
-    link.href = issuePage(receipt.issue);
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    row.append(element("span", "取り込み済み " + receipt.applied.length + "文書 · 差し戻し " + count + "文書"),
-      link, button("差し戻しを確認", () => openReturn(submission, receipt)));
-    return row;
+  $("returned-list").replaceChildren(...items.flatMap(([submission, receipt]) => {
+    const {reviewable, waiting} = returnedReviewState(submission, receipt, sessions);
+    const rows = [];
+    if (reviewable.length) {
+      const row = element("li", undefined, "toolbar");
+      const link = element("a", "#" + receipt.issue + " 元のイシュー");
+      link.href = issuePage(receipt.issue);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      row.append(element("span", "取り込み済み " + receipt.applied.length + "文書 · 差し戻し " + reviewable.length + "文書"),
+        link, button("差し戻しを確認", () => openReturn(submission, receipt)));
+      rows.push(row);
+    }
+    for (const {session, documents} of waiting) {
+      const row = element("li", undefined, "toolbar returned-awaiting");
+      const search = new URL("../issues", index.issue_url);
+      search.searchParams.set("q", 'is:issue "' + session.payload.submission + '"');
+      const link = element("a", "GitHub で再提出を探す");
+      link.href = search.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      const undo = button("未提出に戻す", () => undoSubmitted(session.id));
+      undo.disabled = !sessionStore.writable;
+      const scope = selectionDescription(documents.map(number => ({number})));
+      row.append(element("span", "#" + receipt.issue + " · 文書 " + scope + " · 提出済み · 取り込み待ち"), link, undo);
+      rows.push(row);
+    }
+    return rows;
   }));
 }
 
@@ -2731,9 +2755,11 @@ function returnProposal(op, row) {
   return (returnedLabels[op.op] ?? op.op) + (detail ? " · " + detail : "");
 }
 
-async function openReturn(submission, receipt) {
+async function openReturn(submission, receipt, draft = sessions.find(session =>
+  session.phase === "prepared" && session.payload?.return_of === submission)) {
   const version = ++returnViewVersion;
   const panel = $("returned-review");
+  panel.dataset.submission = submission;
   panel.hidden = false;
   panel.replaceChildren(element("p", "イシュー #" + receipt.issue + " を読み込み中です。"));
   try {
@@ -2741,7 +2767,7 @@ async function openReturn(submission, receipt) {
     const response = await fetch("https://api.github.com/repos" + githubPath, {cache: "no-store"});
     if (!response.ok) throw new Error("GitHubからイシューを読み込めませんでした。");
     const {body} = await response.json();
-    if (version === returnViewVersion) await showReturn(submission, receipt, body, version);
+    if (version === returnViewVersion) await showReturn(submission, receipt, body, version, draft);
   } catch (error) {
     if (version !== returnViewVersion) return;
     const pasted = element("textarea");
@@ -2754,13 +2780,13 @@ async function openReturn(submission, receipt) {
     const status = element("p", error.message);
     panel.replaceChildren(status, link, element("p", "イシュー本文をコピーして貼り付けてください。"), pasted,
       button("読み込む", async () => {
-        try { await showReturn(submission, receipt, pasted.value, version); }
+        try { await showReturn(submission, receipt, pasted.value, version, draft); }
         catch (error) { status.textContent = error.message; }
       }));
   }
 }
 
-async function showReturn(submission, receipt, body, version) {
+async function showReturn(submission, receipt, body, version, draft) {
   const checksum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
   if (Array.from(checksum, value => value.toString(16).padStart(2, "0")).join("") !== receipt.body_digest) {
     throw new Error("元のイシュー本文が取り込み時と一致しません。");
@@ -2772,7 +2798,7 @@ async function showReturn(submission, receipt, body, version) {
   if (JSON.stringify(current) !== JSON.stringify(receipt)) throw new Error("差し戻しが更新されました。一覧から開き直してください。");
   index = latest;
   renderReturnedIssues();
-  const pending = receipt.returned.filter(item => !item.child);
+  const {reviewable: pending} = returnedReviewState(submission, receipt, sessions);
   const snapshots = await Promise.all(pending.map(async item => {
     const entry = latest.documents.find(doc => doc.number === item.doc);
     const doc = entry && entry.state !== "excluded" ? await loadDoc(item.doc) : null;
@@ -2782,6 +2808,8 @@ async function showReturn(submission, receipt, body, version) {
 
   const panel = $("returned-review");
   const controls = snapshots.map(({item, doc, operations}) => {
+    const saved = draft?.returnDraft?.[item.doc];
+    const restore = saved && (saved.action === "drop" || saved.revision === doc?.revision) ? saved : undefined;
     const group = element("fieldset");
     group.append(element("legend", "文書 " + displayNumber(item.doc)));
     const match = item.reason.match(/sentence (\d+):/);
@@ -2795,10 +2823,12 @@ async function showReturn(submission, receipt, body, version) {
       action.append(option);
     }
     action.setAttribute("aria-label", "文書 " + displayNumber(item.doc) + " の処理");
+    if (restore) action.value = restore.action;
+    else if (saved?.action) group.append(element("p", "文書が更新されました。再提出する編集を確認してください。"));
     group.append(action);
     const bySentence = Map.groupBy ? Map.groupBy(operations, ({op}) => op.sentence) :
       operations.reduce((map, entry) => map.set(entry.op.sentence, [...(map.get(entry.op.sentence) ?? []), entry]), new Map());
-    const rows = [];
+    const rows = [], conflicts = [];
     for (const [sentence, list] of bySentence) {
       const row = doc?.sentences.find(row => row.number === sentence && row.status !== "excluded");
       const safe = doc?.revision === item.revision && list.every(({i, op}) =>
@@ -2833,7 +2863,8 @@ async function showReturn(submission, receipt, body, version) {
         editor.hidden = true;
         editor.rows = 4;
         editor.setAttribute("aria-label", "再提出する編集内容");
-        const drafts = {};
+        const prior = restore?.conflicts?.[sentence];
+        const drafts = {...prior?.drafts};
         let previousChoice;
         choice.addEventListener("change", () => {
           if (previousChoice) drafts[previousChoice] = editor.value;
@@ -2843,6 +2874,11 @@ async function showReturn(submission, receipt, body, version) {
             ? printUnits(surfaceText(currentUnits ?? []) === surface ? currentUnits : [{surface}])
             : JSON.stringify(list.map(({op}) => op), null, 2));
         });
+        if (prior?.choice) {
+          choice.value = prior.choice;
+          choice.dispatchEvent(new Event("change"));
+        }
+        conflicts.push(() => [sentence, {choice: choice.value, drafts: {...drafts, [choice.value]: editor.value}}]);
         box.append(choice, editor);
         rows.push(() => {
           if (choice.value === "keep") return [];
@@ -2864,22 +2900,26 @@ async function showReturn(submission, receipt, body, version) {
       }
       group.append(box);
     }
-    return {item, doc, group, action, rows};
+    return {item, doc, group, action, rows, conflicts};
   });
 
   const status = element("p");
   status.setAttribute("role", "alert");
   const prepare = button("差し戻し分のイシューを準備", async () => {
+    prepare.disabled = true;
     try {
       if (!sessionStore?.writable) throw new Error("このタブはプレビュー専用です。");
       const latest = await fetchIndex();
       if (JSON.stringify(latest.submission_receipts?.[submission]) !== JSON.stringify(receipt)) {
         throw new Error("差し戻しが更新されました。一覧から開き直してください。");
       }
+      const saved = sessions.find(session => session.id === draft?.id && session.phase === "prepared");
       const operations = [], docs = [], dropped = [];
       for (const {item, doc, action, rows} of controls) {
         if (!action.value) continue;
-        if (reserved(item.doc)) throw new Error("文書 " + displayNumber(item.doc) + " は別の作業で確保中です。");
+        if (submissionReservation(sessions, latest, item.doc, saved?.id)) {
+          throw new Error("文書 " + displayNumber(item.doc) + " は別の作業で確保中です。");
+        }
         if (action.value === "drop") {
           dropped.push(item.doc);
           continue;
@@ -2893,19 +2933,24 @@ async function showReturn(submission, receipt, body, version) {
         docs.push({number: item.doc, revision: doc.revision});
       }
       if (!docs.length && !dropped.length) throw new Error("処理する文書を選んでください。");
-      const payload = {format: original.format, submission: crypto.randomUUID(), return_of: submission,
+      const payload = {format: original.format, submission: saved?.payload.submission ?? crypto.randomUUID(), return_of: submission,
         revisions: Object.fromEntries(docs.map(item => [item.number, item.revision])), operations};
       if (dropped.length) payload.drop_returned = dropped;
       if (original.dictionary_review && docs.length) payload.dictionary_review = original.dictionary_review;
+      if (saved && JSON.stringify(saved.payload) !== JSON.stringify(payload)) payload.submission = crypto.randomUUID();
       await checkRequiredRuby(payload);
-      const session = {id: crypto.randomUUID(), phase: "prepared", payload, privateNotes: {}, docs,
-        edits: [], editors: []};
-      if (!writeSessions([...sessions, session])) return;
+      const returnDraft = Object.fromEntries(controls.map(({item, doc, action, conflicts}) => [
+        item.doc, {action: action.value, revision: doc?.revision, conflicts: Object.fromEntries(conflicts.map(save => save()))}
+      ]));
+      const session = {id: saved?.id ?? crypto.randomUUID(), phase: "prepared", payload, privateNotes: {}, docs,
+        edits: [], editors: [], returnDraft};
+      if (!(saved ? replaceSession(session) : writeSessions([...sessions, session]))) return;
       index = latest;
       panel.hidden = true;
       await draw();
       showPreparedIssue(session, true);
     } catch (error) { status.textContent = error.message; }
+    finally { prepare.disabled = false; }
   });
   panel.replaceChildren(element("h3", "イシュー #" + receipt.issue),
     element("p", "処理を選んだ文書だけを再提出します。辞書候補は、再提出した文書で確認できる判断を引き継ぎます。"),
@@ -3261,12 +3306,21 @@ function currentPreparedIssue() {
   return sessions.find(item => item.id === preparedId && item.phase === "prepared");
 }
 
+function submissionScope(session) {
+  const parent = session.payload?.return_of;
+  if (parent) {
+    const issue = index.submission_receipts?.[parent]?.issue;
+    const docs = returnedScope(session).map(number => ({number}));
+    return "差し戻しの再提出" + (issue ? " · #" + issue : "") + " · 文書 " + selectionDescription(docs);
+  }
+  return session.payload?.format === historyIssueFormat ? "辞書登録履歴" : "文書 " + selectionDescription(session.docs);
+}
+
 function showSubmissionResult() {
   const session = currentPreparedIssue();
   if (!session || $("submission-result").open) return;
   if (issueVisit?.id === session.id) trackIssueVisit(undefined);
-  $("submission-scope").textContent = session.docs.length
-    ? "文書 " + selectionDescription(session.docs) : "辞書登録履歴";
+  $("submission-scope").textContent = submissionScope(session);
   $("submission-error").hidden = true;
   $("submission-result").showModal();
 }
@@ -3274,6 +3328,23 @@ function showSubmissionResult() {
 async function returnToEditing() {
   const session = currentPreparedIssue();
   if (!session) return;
+  if (session.payload.return_of) {
+    try {
+      index = await fetchIndex();
+      const parent = session.payload.return_of;
+      const receipt = index.submission_receipts?.[parent];
+      if (!receipt || !returnedReviewState(parent, receipt, sessions).reviewable.length) {
+        throw new Error("この差し戻しはすでに処理されています。");
+      }
+      $("submission-result").close();
+      clearPreparedIssue();
+      await openReturn(parent, receipt, session);
+    } catch (error) {
+      $("submission-error").textContent = error.message;
+      $("submission-error").hidden = false;
+    }
+    return;
+  }
   const historyActions = session.payload.dictionary_actions;
   const draft = session.reviewDraft;
   let error;
@@ -3568,6 +3639,11 @@ function configure() {
       $("submission-error").textContent = $("session-notice").textContent;
       $("submission-error").hidden = false;
       return;
+    }
+    const returned = $("returned-review");
+    if (session.payload.return_of && returned.dataset.submission === session.payload.return_of) {
+      returnViewVersion++;
+      returned.hidden = true;
     }
     clearPreparedIssue();
     $("submission-result").close();

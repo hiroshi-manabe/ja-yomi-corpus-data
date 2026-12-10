@@ -39,6 +39,20 @@ export function reconcileSubmissions(sessions, receipts = {}) {
   return next.length !== sessions.length || next.some((item, i) => item !== sessions[i]) ? next : sessions;
 }
 
+export function returnedScope(session) {
+  return [...session.docs.map(doc => doc.number), ...(session.payload.drop_returned ?? [])];
+}
+
+export function returnedReviewState(submission, receipt, sessions) {
+  const unresolved = (receipt.returned ?? []).filter(item => !item.child);
+  const outstanding = new Set(unresolved.map(item => item.doc));
+  const waiting = sessions.filter(session => session.phase === "submitted" && session.payload?.return_of === submission)
+    .map(session => ({session, documents: returnedScope(session).filter(number => outstanding.has(number))}))
+    .filter(item => item.documents.length);
+  const submitted = new Set(waiting.flatMap(item => item.documents));
+  return {reviewable: unresolved.filter(item => !submitted.has(item.doc)), waiting};
+}
+
 export function submissionReservation(sessions, index, number, activeId) {
   return sessions.find(session => session.id !== activeId && session.phase !== "rejected" &&
     (session.payload?.drop_returned?.includes(number) || session.docs.some(doc => doc.number === number &&
