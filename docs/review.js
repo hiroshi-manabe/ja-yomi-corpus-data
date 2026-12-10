@@ -1,9 +1,10 @@
 import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=latin-word-readings";
-import {allocateCandidateSplit, candidateKey, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
+import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
+  dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
   learnedBoundaryGroup, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=latin-word-readings";
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=dictionary-history-unread";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -423,6 +424,7 @@ function renderSavedSessions() {
 }
 
 function setHistoryOpen(open) {
+  const opening = open && !historyOpen;
   historyOpen = open;
   $("dictionary-history").hidden = !open;
   $("document-picker").hidden = $("document-work-controls").hidden = reader.hidden = open;
@@ -430,7 +432,10 @@ function setHistoryOpen(open) {
   $("in-progress").setAttribute("aria-pressed", String(!open && mode === "in-progress"));
   $("completed").setAttribute("aria-pressed", String(!open && mode === "completed"));
   savePreferences({dictionaryHistoryOpen: open});
-  if (open) renderDictionaryHistory();
+  if (open) {
+    renderDictionaryHistory();
+    if (opening && !jumpToUnreadDictionary()) $("dictionary-history").scrollIntoView({block: "start"});
+  }
 }
 
 function currentHistoryActions(actions) {
@@ -468,32 +473,34 @@ function renderDictionaryFindings(findings) {
 }
 
 function heldNoticeKey(entry) {
-  return entry.disabled && entry.events.at(-1)?.action === "rejected" && entry.id + ":" + entry.revision;
-}
-
-function declineNoticeKey(item) {
-  return JSON.stringify([item.submission, item.surface, item.reading]);
+  return entry.disabled && entry.events.at(-1)?.action === "rejected" && dictionaryEntryVersion(entry);
 }
 
 function noticeKeys() {
   const shared = new Set(index.dictionary_notices_read ?? []);
   return [...new Set([...(index.dictionary_history ?? []).map(heldNoticeKey).filter(Boolean),
-    ...(index.dictionary_declines ?? []).map(declineNoticeKey)])].filter(key => !shared.has(key));
+    ...(index.dictionary_declines ?? []).map(dictionaryDeclineVersion)])].filter(key => !shared.has(key));
 }
 
-function submittedDictionaryNotices(phases) {
+function dictionaryIssueKeys(field, phases) {
   return sessions.filter(session => phases.includes(session.phase))
-    .flatMap(session => session.payload?.dictionary_notices_read ?? []);
+    .flatMap(session => session.payload?.[field] ?? []);
+}
+
+function unreadDictionaryHistory(versions, phases = ["submitted"]) {
+  const read = new Set([...(index.dictionary_history_read ?? []), ...dictionaryIssueKeys("dictionary_history_read", phases)]);
+  return versions.filter(key => !read.has(key));
 }
 
 function hasDictionaryAcknowledgment(keys) {
   const local = new Set(preferences.dictionaryNoticesRead ?? []);
-  const pending = new Set(submittedDictionaryNotices(["prepared", "submitted"]));
+  const pending = new Set(dictionaryIssueKeys("dictionary_notices_read", ["prepared", "submitted"]));
   return keys.some(key => local.has(key) && !pending.has(key));
 }
 
 function unreadDictionaryNotices() {
-  const local = new Set([...(preferences.dictionaryNoticesRead ?? []), ...submittedDictionaryNotices(["submitted"])]);
+  const local = new Set([...(preferences.dictionaryNoticesRead ?? []),
+    ...dictionaryIssueKeys("dictionary_notices_read", ["submitted"])]);
   return new Set(noticeKeys().filter(key => !local.has(key)));
 }
 
@@ -510,11 +517,44 @@ function dismissDictionaryNotice(key, focus) {
   renderDictionaryHistory(focus);
 }
 
+function jumpToUnreadDictionary() {
+  const first = $("dictionary-history-entries").querySelector("[data-unread]");
+  if (!first) return false;
+  const toolbar = $("dictionary-history-toolbar");
+  window.scrollTo({top: scrollY + first.getBoundingClientRect().top - toolbar.offsetHeight - 8, behavior: "instant"});
+  return true;
+}
+
 function renderDictionaryHistory(focus) {
   const entries = index.dictionary_history ?? [];
   const queued = index.dictionary_pending ?? [];
   const declines = index.dictionary_declines ?? [];
   const unread = unreadDictionaryNotices();
+  const versions = dictionaryHistoryVersions(index);
+  const unreadHistory = new Set(unreadDictionaryHistory(versions));
+  const list = $("dictionary-history-entries");
+  const previousScroll = scrollY;
+  const headerEnd = $("dictionary-history-toolbar").getBoundingClientRect().bottom;
+  const anchor = [...list.children].find(item => {
+    const rect = item.getBoundingClientRect();
+    return rect.bottom > Math.max(headerEnd, 0) && rect.top < innerHeight;
+  });
+  const anchorTop = anchor?.getBoundingClientRect().top;
+  const openItems = new Set([...list.querySelectorAll("details[open]")]
+    .map(details => details.closest("li").dataset.historyItem));
+  const rendered = new Map();
+  function recordRow(row, version, identity = version) {
+    row.dataset.historyItem = identity;
+    if (unreadHistory.has(version)) {
+      row.dataset.unread = "";
+      (row.querySelector(".dictionary-history-head") ?? row).prepend(element("span", "未読", "dictionary-unread"));
+    }
+    if (openItems.has(identity)) {
+      const details = row.querySelector("details");
+      if (details) details.open = true;
+    }
+    rendered.set(version, row);
+  }
   renderDictionaryHistoryTab();
   const drafts = new Map(currentHistoryActions(preferences.dictionaryDraft ?? []).map(action => [action.id, action]));
   const prepared = sessions.filter(session => session.phase === "prepared" || session.phase === "submitted")
@@ -525,9 +565,12 @@ function renderDictionaryHistory(focus) {
     drafts.size ? drafts.size + " 件の変更を準備中" : "",
     queued.length ? "登録待ち " + queued.length + " 件" : "",
     entries.length || declines.length ? entries.length + declines.length + " 件の履歴" : "",
+    unreadHistory.size ? "未読 " + unreadHistory.size + " 件" : "",
   ].filter(Boolean).join(" · ") || "登録履歴はありません。";
   $("dictionary-issue").disabled = !sessionStore.writable || historyPreparing ||
-    (!drafts.size && !hasDictionaryAcknowledgment(noticeKeys()));
+    (!drafts.size && !hasDictionaryAcknowledgment(noticeKeys()) &&
+      !unreadDictionaryHistory(versions, ["prepared", "submitted"]).length);
+  $("dictionary-unread-jump").disabled = !unreadHistory.size;
   const labels = {registered: "登録", disabled: "無効化", enabled: "再有効化", rejected: "Sudachi比較で登録保留"};
   const issueLink = issue => {
     const link = element("a", "イシュー #" + issue);
@@ -536,14 +579,14 @@ function renderDictionaryHistory(focus) {
     link.rel = "noopener noreferrer";
     return link;
   };
-  const waiting = queued.map(item => {
+  for (const item of queued) {
     const row = element("li", "登録待ち");
     if (item.issue && index.issue_url) row.append(" · ", issueLink(item.issue));
-    return row;
-  });
-  const rejected = declines.map(item => {
+    recordRow(row, dictionaryPendingVersion(item));
+  }
+  for (const item of declines) {
     const row = element("li");
-    const key = declineNoticeKey(item);
+    const key = dictionaryDeclineVersion(item);
     const showNotice = unread.has(key);
     if (showNotice) row.append(element("span", "！ ", "dictionary-history-alert"));
     row.append(element("strong", item.surface + "（" + item.reading + "）"),
@@ -554,9 +597,9 @@ function renderDictionaryHistory(focus) {
       dismiss.disabled = !sessionStore.writable;
       row.append(dismiss);
     }
-    return row;
-  });
-  $("dictionary-history-entries").replaceChildren(...waiting, ...rejected, ...entries.map(entry => {
+    recordRow(row, key);
+  }
+  for (const entry of entries) {
     const item = element("li");
     const head = element("div", undefined, "dictionary-history-head");
     const pendingAction = pending.get(entry.id);
@@ -627,15 +670,25 @@ function renderDictionaryHistory(focus) {
       notice.append(dismiss);
       item.append(notice);
     }
-    return item;
-  }));
-  if (focus) $("dictionary-history-entries").querySelector('[data-entry="' + CSS.escape(focus) + '"]')?.focus();
+    recordRow(item, dictionaryEntryVersion(entry), entry.id);
+  }
+  list.replaceChildren(...versions.map(version => rendered.get(version)));
+  if (anchor) {
+    const current = list.querySelector('[data-history-item="' + CSS.escape(anchor.dataset.historyItem) + '"]');
+    window.scrollBy({top: current ? current.getBoundingClientRect().top - anchorTop : previousScroll - scrollY,
+      behavior: "instant"});
+  }
+  if (focus) list.querySelector('[data-entry="' + CSS.escape(focus) + '"]')?.focus({preventScroll: true});
 }
 
 async function prepareDictionaryIssue() {
   const draft = currentHistoryActions(preferences.dictionaryDraft ?? []);
   const keys = noticeKeys();
-  if (!sessionStore.writable || historyPreparing || (!draft.length && !hasDictionaryAcknowledgment(keys))) return;
+  const versions = dictionaryHistoryVersions(index);
+  const history = unreadDictionaryHistory(versions);
+  const acknowledge = draft.length || hasDictionaryAcknowledgment(keys);
+  if (!sessionStore.writable || historyPreparing ||
+      (!acknowledge && !unreadDictionaryHistory(versions, ["prepared", "submitted"]).length)) return;
   historyPreparing = true;
   renderDictionaryHistory();
   try {
@@ -643,7 +696,8 @@ async function prepareDictionaryIssue() {
     const dictionaryActions = currentHistoryActions(draft);
     if (dictionaryActions.length !== draft.length) throw new Error("辞書の状態が更新されました。変更を確認してください。");
     const payload = {format: historyIssueFormat, submission: crypto.randomUUID(), dictionary_actions: dictionaryActions};
-    if (keys.length) payload.dictionary_notices_read = keys;
+    if (acknowledge && keys.length) payload.dictionary_notices_read = keys;
+    if (history.length) payload.dictionary_history_read = history;
     const session = {id: crypto.randomUUID(), phase: "prepared", docs: [], payload, privateNotes: {}};
     if (!writeSessions([...sessions, session])) throw new Error("イシューの下書きを保存できませんでした。");
     savePreferences({dictionaryDraft: []});
@@ -2992,16 +3046,18 @@ async function refreshSubmissions() {
   refreshingSubmissions = true;
   try {
     const latest = await fetchIndex();
-    const dictionaryChanged = ["dictionary_history", "dictionary_pending", "dictionary_declines", "dictionary_notices_read"]
+    const dictionaryFields = ["dictionary_history", "dictionary_pending", "dictionary_declines", "dictionary_notices_read",
+      "dictionary_history_read"];
+    const dictionaryChanged = dictionaryFields
       .some(key => JSON.stringify(index[key]) !== JSON.stringify(latest[key]));
     if (renderRevisionNotice() || activeSession) {
       const receiptsChanged = JSON.stringify(index.submission_receipts) !== JSON.stringify(latest.submission_receipts);
-      index = {...index, submission_receipts: latest.submission_receipts, dictionary_history: latest.dictionary_history,
-        dictionary_pending: latest.dictionary_pending, dictionary_declines: latest.dictionary_declines,
-        dictionary_notices_read: latest.dictionary_notices_read};
-      if (applySubmissionReceipts(latest.submission_receipts)) renderSavedSessions();
+      index = {...index, submission_receipts: latest.submission_receipts,
+        ...Object.fromEntries(dictionaryFields.map(key => [key, latest[key]]))};
+      const reconciled = applySubmissionReceipts(latest.submission_receipts);
+      if (reconciled) renderSavedSessions();
       if (receiptsChanged) renderReturnedIssues();
-      if (dictionaryChanged) {
+      if (dictionaryChanged || reconciled) {
         if (historyOpen) renderDictionaryHistory();
         else renderDictionaryHistoryTab();
       }
@@ -3251,7 +3307,8 @@ function showPreparedIssue(session, open = false) {
   }
   const history = payload.format === historyIssueFormat;
   const parentIssue = index.submission_receipts?.[payload.return_of]?.issue;
-  const title = history ? (payload.dictionary_actions.length ? "辞書登録履歴の更新" : "辞書登録通知の確認")
+  const title = history ? (payload.dictionary_actions.length ? "辞書登録履歴の更新" :
+    payload.dictionary_notices_read?.length ? "辞書登録通知の確認" : "辞書登録履歴の既読更新")
     : parentIssue ? "差し戻しの再提出 · #" + parentIssue
     : "読みコーパスの修正 · 文書 " + selectionDescription(session.docs);
   const url = index.issue_url + "?" + new URLSearchParams({title});
@@ -3515,6 +3572,7 @@ function configure() {
   $("in-progress").addEventListener("click", () => changeMode("in-progress"));
   $("completed").addEventListener("click", () => changeMode("completed"));
   $("dictionary-history-tab").addEventListener("click", () => setHistoryOpen(true));
+  $("dictionary-unread-jump").addEventListener("click", jumpToUnreadDictionary);
   $("dictionary-issue").addEventListener("click", prepareDictionaryIssue);
   for (const node of document.querySelectorAll("[data-queue]")) node.addEventListener("click", () => changeMode("in-progress", node.dataset.queue));
   $("select-next").addEventListener("click", () => {

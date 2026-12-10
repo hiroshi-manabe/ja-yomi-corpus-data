@@ -53,6 +53,19 @@ export function returnedReviewState(submission, receipt, sessions) {
   return {reviewable: unresolved.filter(item => !submitted.has(item.doc)), waiting};
 }
 
+export const dictionaryEntryVersion = entry => entry.id + ":" + entry.revision;
+export const dictionaryDeclineVersion = item => JSON.stringify([item.submission, item.surface, item.reading]);
+export const dictionaryPendingVersion = item => "pending:" + item.submission;
+
+export function dictionaryHistoryVersions(index) {
+  const record = (version, event) => ({version, date: Date.parse(event?.date) || 0, issue: event?.issue ?? 0});
+  return [
+    ...(index.dictionary_history ?? []).map(entry => record(dictionaryEntryVersion(entry), entry.events.at(-1))),
+    ...(index.dictionary_declines ?? []).map(item => record(dictionaryDeclineVersion(item), item)),
+    ...(index.dictionary_pending ?? []).map(item => record(dictionaryPendingVersion(item), item)),
+  ].sort((a, b) => a.date - b.date || a.issue - b.issue).map(item => item.version);
+}
+
 export function submissionReservation(sessions, index, number, activeId) {
   return sessions.find(session => session.id !== activeId && session.phase !== "rejected" &&
     (session.payload?.drop_returned?.includes(number) || session.docs.some(doc => doc.number === number &&

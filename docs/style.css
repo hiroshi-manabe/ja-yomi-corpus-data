@@ -231,6 +231,12 @@ rt { font-size: .5635em; user-select: none; }
 .dictionary-info ul li + li { margin-top: 3px; }
 .dictionary-info p { margin: 0; }
 #dictionary-history-status { margin: 0; }
+#dictionary-history-toolbar {
+  position: sticky; inset-block-start: 0; z-index: 2;
+  background: var(--sheet); padding-block: 6px;
+}
+.dictionary-unread { color: var(--accent); background: var(--accent-soft); border-radius: 4px;
+  font-size: .75rem; padding: 1px 5px; margin-inline-end: .35em; }
 #dictionary-history-entries, .dictionary-history-events { list-style: none; margin: 0; padding: 0; }
 #dictionary-history-entries > li { border-top: 1px solid var(--line); padding: 9px 0; }
 #dictionary-history-entries > li:first-child { margin-top: 10px; }
