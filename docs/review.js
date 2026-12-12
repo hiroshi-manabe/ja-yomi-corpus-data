@@ -3,9 +3,9 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
-  reconcileSubmissions, replaySession, staleDocuments,
+  reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=linked-b";
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=skip-annotations";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1783,11 +1783,6 @@ function scopeActions(doc, sentence = null) {
   return box;
 }
 
-function restoredSentence(sentence) {
-  return {...sentence, ...sentence.restorable, status: sentence.status_before_skip ??
-    sentence.restorable?.status ?? (sentence.units ? "draft" : "boundary_review")};
-}
-
 function bulkClearedRanges(doc, sentence, units) {
   const prefix = doc.number + ":" + sentence.number + ":";
   const bySpan = new Map(units.map(unit => [[unit.start, unit.end].join(":"), unit]));
@@ -2438,7 +2433,7 @@ function renderDocument(doc) {
     const withdrawnAdditions = new Set((sentence.dictionary ?? []).filter(entry =>
       annotationEditing && readingWithdrawsAddition(doc, sentence, entry)));
     const dictionaryEntries = sentence.dictionary?.filter(entry => !withdrawnAdditions.has(entry) &&
-      (!detail || (entry.kind !== "candidate" && entry.kind !== "proposed")));
+      ((!detail && !sentence.status.startsWith("skip_")) || (entry.kind !== "candidate" && entry.kind !== "proposed")));
     const showDictionary = () => dictionaryNotes(dictionaryEntries, annotationEditing,
       entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
     let dictionary = showDictionary();
@@ -2629,7 +2624,7 @@ async function draw(focus) {
       return await draw(focus);
     }
     renderedDocuments = new Map(loaded.map(doc => [doc.number, doc]));
-    selectedDictionaryVotes = queue === "detail" ? new Map() : dictionaryVotes(loaded);
+    selectedDictionaryVotes = queue === "detail" ? new Map() : dictionaryVotes(votingDocuments(loaded, edits));
     if (activeSession && mode === "in-progress" && queue !== "detail" && !activeSession.dictionaryDecisions && canEdit()) {
       replaceSession({...activeSession, dictionaryDecisions: freezeDictionaryVotes(selectedDictionaryVotes, activeSession.docs)});
     }
@@ -3241,7 +3236,7 @@ async function prepareIssue(event) {
         ? "提出する文書で、範囲の読みを確認してください。"
         : "提出する文書の編集中の欄を確定するか、キャンセルしてください。");
     }
-    const bulk = submitted.filter(doc => doc.state === "bulk");
+    const bulk = votingDocuments(submitted.filter(doc => doc.state === "bulk"), edits);
     const candidateKeys = new Set(bulk.flatMap(doc => doc.sentences.flatMap(row =>
       (row.dictionary ?? []).filter(entry => entry.kind === "proposed" && !alreadyRegistered(entry)).map(dictionaryKey))));
     const operations = [], layoutReadings = [], dictionaryJoins = new Map();

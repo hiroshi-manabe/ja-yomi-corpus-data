@@ -348,7 +348,8 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
   });
   const nextDocs = session.docs.filter(({number}) => compatible.has(number))
     .map(({number}) => ({number, revision: compatible.get(number).revision}));
-  const votes = dictionaryVotes([...compatible.values()]);
+  const voting = votingDocuments([...compatible.values()], kept);
+  const votes = dictionaryVotes(voting);
   const fresh = freezeDictionaryVotes(votes, nextDocs);
   const dictionaryDecisions = Object.fromEntries(Object.entries(fresh).map(([key, vote]) => {
     const prior = session.dictionaryDecisions?.[key];
@@ -360,7 +361,7 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
     const current = dictionaryDecisions[key]?.proposal;
     return votes.has(key) && (sameProposal(prior, current) || !prior && !current);
   }));
-  const proposed = new Set([...compatible.values()].flatMap(doc => doc.sentences.flatMap(row =>
+  const proposed = new Set(voting.flatMap(doc => doc.sentences.flatMap(row =>
     (row.dictionary ?? []).filter(entry => entry.kind === "proposed")
       .map(entry => JSON.stringify([entry.lemma, entry.reading])))));
   const dictionaryDisabled = (session.dictionaryDisabled ?? []).filter(key => proposed.has(key));
@@ -565,6 +566,22 @@ export function readingAdditionMatches(entry, edit) {
     });
   }
   return edit.op !== "clear" && edit.reading === entry.reading;
+}
+
+// A saved proposal participates only when its row is restored in this session.
+export function votingDocuments(docs, edits) {
+  return docs.map(doc => ({
+    ...doc,
+    skipped: doc.skipped && edits.get(doc.number + ":0:scope")?.op !== "unskip",
+    sentences: doc.sentences.map(row =>
+      row.status.startsWith("skip_") && edits.get(doc.number + ":" + row.number + ":scope")?.op === "unskip"
+        ? restoredSentence(row) : row)
+  }));
+}
+
+export function restoredSentence(sentence) {
+  return {...availableRow(sentence), status: sentence.status_before_skip ??
+    sentence.restorable?.status ?? (sentence.units ? "draft" : "boundary_review")};
 }
 
 export function dictionaryVotes(docs, include = () => true) {
