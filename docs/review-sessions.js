@@ -202,6 +202,15 @@ export function editReplayBase(doc, edit) {
   const row = availableRow(sentenceIn(doc, edit.sentence));
   if (!row) return undefined;
   const units = row.units ?? [];
+  if (edit.provisional_b || edit.layout?.provisional !== undefined) {
+    const start = edit.layout?.provisional ?? edit.span[0];
+    const group = provisionalGroups(doc, new Map()).find(group => group.members.length > 1 &&
+      group.members.some(member => member.sentence === edit.sentence && member.span[0] === start));
+    if (!group || (edit.provisional_b && (JSON.stringify(group.provisional) !== JSON.stringify(edit.provisional_b) ||
+        edit.span[1] !== start + [...group.surface].length))) return undefined;
+    return JSON.stringify([group.provisional, group.suggestedLayouts.map(({parts}) => parts.map(p => [p.surface, p.reading])),
+      group.members.map(member => [member.sentence, member.span, member.units[0].choices?.map(choice => choice.reading)])]);
+  }
   if (edit.layout) {
     const [start, end] = edit.span;
     const joins = row.tentative_boundary?.joins?.filter(join =>
@@ -269,7 +278,8 @@ function replayableEdit(edit, doc, previous) {
     case "replace_units": return edit.units.map(unit => unit.surface).join("") === row.text;
     case "revert": return Boolean(row.direct_edits);
     case "review_comment": return doc.state === "detail" && Boolean(row.detail?.length);
-    case "replace_range": return edit.learned_boundary ? doc.state === "bulk" &&
+    case "replace_range": return edit.provisional_b ? doc.state === "bulk" && currentBase !== undefined :
+      edit.learned_boundary ? doc.state === "bulk" &&
       row.learned_boundaries?.some(choice => sameSpan(choice.span, edit.span)) :
       edit.group ? doc.state === "bulk" && doc.repeated_expressions?.some(group =>
       group.surface === edit.group && group.occurrences.some(([sentence, ...span]) =>
@@ -307,9 +317,11 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
   for (const [key, edit] of originalEdits) {
     if (!stale.has(edit.doc) || !edit.layout) continue;
     const scope = edit.doc + ":" + edit.sentence + ":";
-    const {dictionary, split, choice} = edit.layout;
+    const {dictionary, split, choice, provisional} = edit.layout;
     const selected = cut => originalEdits.has(scope + cut + ":dictionary-join");
-    if (dictionary?.every(selected) && !edit.span.some(selected)) {
+    if (provisional !== undefined && originalEdits.has(scope + provisional + ":provisional-b")) {
+      groups.push([key, scope + provisional + ":provisional-b"]);
+    } else if (dictionary?.every(selected) && !edit.span.some(selected)) {
       groups.push([key, ...dictionary.map(cut => scope + cut + ":dictionary-join")]);
     } else if (split !== undefined && originalEdits.get(scope + split + ":split")?.choice === choice) {
       groups.push([key, scope + split + ":split"]);
@@ -405,8 +417,67 @@ export function repeatedGroup(doc, group, edits) {
     defaultUnits: nested && consistent ? layouts[0] : null};
 }
 
+// A provisional word can also have been selected by the repeated-expression
+// model. Its exact spelling and reading identify the dictionary decision.
+function provisionalGroups(doc, edits) {
+  const byPair = new Map();
+  for (const row of doc.sentences) {
+    if (!["draft", "boundary_review"].includes(row.status)) continue;
+    for (const unit of row.units ?? []) {
+      if (!unit.provisional_b || !unit.reading) continue;
+      const {start, end, surface, reading} = unit;
+      if (row.tentative_boundary?.joins?.some(join => join.cut === start || join.cut === end)) continue;
+      const provisional = [surface, reading];
+      const id = JSON.stringify(provisional);
+      if (!byPair.has(id)) byPair.set(id, {surface, provisional, members: [],
+        layouts: [[unit]], defaultUnits: [unit], suggestedLayouts: []});
+      const group = byPair.get(id);
+      const option = readingSplits(unit, "bulk").find(option => option.kind === "provisional_b");
+      if (option && !group.suggestedLayouts.length) group.suggestedLayouts.push({parts: option.parts, existingCuts: []});
+      const prefix = doc.number + ":" + row.number + ":" + start;
+      const key = prefix + ":provisional-b";
+      group.members.push({sentence: row.number, span: [start, end], key, units: [unit], edit: edits.get(key)});
+      // Keep an in-progress standalone split editable across the UI upgrade.
+      if (edits.has(prefix + ":split") || edits.has(prefix) ||
+          edits.has(prefix + ":" + JSON.stringify({split: start, choice: null}))) group.standalone = true;
+    }
+  }
+  return [...byPair.values()];
+}
+
+// Number the original document once, before hiding/skipping rows or detaching
+// individual occurrences. Only the stable group identities go into issues.
+export function numberedGroups(doc, edits) {
+  const linked = new Map();
+  if (doc.state !== "bulk") return linked;
+  const order = new Map(doc.sentences.map((row, i) => [row.number, i]));
+  const compare = (a, b) => order.get(a.sentence) - order.get(b.sentence) || a.span[0] - b.span[0];
+  const groups = provisionalGroups(doc, edits);
+  const empty = new Map();
+  for (const entry of doc.repeated_expressions ?? []) {
+    const group = repeatedGroup(doc, entry, edits);
+    // A manual skip can hide the first occurrence, but cannot renumber later groups.
+    const original = group.members.length < entry.occurrences.length && edits.size
+      ? repeatedGroup(doc, entry, empty) : group;
+    groups.push({...group, positions: original.members});
+  }
+  const numbered = groups.flatMap(group => {
+    const positions = group.positions ?? group.members;
+    return positions.length > 1 ? [{group, first: positions.reduce((a, b) => compare(a, b) <= 0 ? a : b)}] : [];
+  }).sort((a, b) => compare(a.first, b.first));
+  for (const [i, {group}] of numbered.entries()) {
+    if (group.standalone || (group.members.length < 2 && !group.members.some(member => member.edit))) continue;
+    for (const member of group.members) {
+      // Keep skipped copies in sync in case they are restored before submission.
+      if (["skip", "exclude"].includes(edits.get(doc.number + ":" + member.sentence + ":scope")?.op)) continue;
+      linked.set(member.sentence + ":" + member.span[0], {group, member, number: i + 1});
+    }
+  }
+  return linked;
+}
+
 export function repeatedUnits(group, member) {
-  return member.edit?.units ?? group.defaultUnits ?? member.units;
+  return member.edit?.units ?? (group.provisional ? member.units : group.defaultUnits) ?? member.units;
 }
 
 export function learnedBoundaryGroup(doc, row, choice, edits) {
@@ -442,7 +513,8 @@ export function repeatedReadingCandidates(layouts, start, end, base) {
 function repeatedOperation(doc, group, member, units, individual) {
   return {
     op: "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,
-    ...(group.learned ? {learned_boundary: true} : {group: group.surface, individual}),
+    ...(group.learned ? {learned_boundary: true} :
+      group.provisional ? {provisional_b: group.provisional, individual} : {group: group.surface, individual}),
     units: units.map(({surface, reading}) => ({surface, reading})),
   };
 }
