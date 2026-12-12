@@ -2,9 +2,10 @@ import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakan
 import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
-  openSessionStore, prepareSubmission, readingAdditionMatches, reconcileSubmissions, replaySession, staleDocuments,
+  openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
+  reconcileSubmissions, replaySession, staleDocuments,
   learnedBoundaryGroup, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=dictionary-history-unread";
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=provisional-b";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1415,13 +1416,6 @@ function setBoundaryJoinToggle(control, joined) {
   control.setAttribute("aria-pressed", String(Boolean(joined)));
 }
 
-function readingSplits(unit, state) {
-  return (unit.split_suggestions ?? []).flatMap(({units: parts, kind, required}, choice) =>
-    (!["kana_boundary", "dictionary_candidate", "document_candidate"].includes(kind) || state === "bulk") &&
-    (kind === "missing_kana_number" ? missingRequiredRuby(unit) :
-      parts.map(part => part.reading).join("") === unit.reading) ? [{parts, choice, required, kind}] : []);
-}
-
 function splitWithdrawsCandidate(doc, row, entry) {
   const split = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":split");
   const grouped = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":repeated");
@@ -1444,11 +1438,6 @@ function readingWithdrawsAddition(doc, row, entry) {
   const [key, priorKey] = readingChoiceKeys(doc, row, {...unit, layout});
   const edit = edits.get(key) ?? edits.get(priorKey);
   return edit ? !readingAdditionMatches(entry, edit) : unit.reading !== entry.reading;
-}
-
-function splitOffsets(parts) {
-  let offset = 0;
-  return parts.slice(0, -1).map(part => offset += [...part.surface].length);
 }
 
 function combineSplitParts(left, right) {
@@ -1524,7 +1513,9 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     const mark = selected ? "/" : option.required && !decision ? "?" : "=";
     const description = option.parts.map(part => part.reading ?
       part.surface + "（" + hiragana(part.reading) + "）" : part.surface).join("｜");
-    const label = (mark === "?" ? "要確認 · " : "") +
+    const label = option.kind === "provisional_b"
+      ? "暫定B単位の区切りを切り替え · " + [...unit.surface].slice(0, cut).join("") + "｜" + [...unit.surface].slice(cut).join("")
+      : (mark === "?" ? "要確認 · " : "") +
       (["dictionary_candidate", "document_candidate"].includes(option.kind)
         ? "辞書候補の分割 · " : "区切りを切り替え · ") + description;
     if (!canToggle) {
@@ -1534,14 +1525,8 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     }
     const focus = key + ":" + option.choice + ":" + cut;
     const node = button(mark, () => {
-      const offsets = splitOffsets(option.parts);
-      const independent = doc.state === "bulk" && offsets.length > 1;
-      const cuts = independent ? offsets.filter(offset => offset === cut ? !selected : activeCuts.includes(offset)) :
-        mark === "=" ? offsets : [];
-      const op = cuts.length ? "split_reading" : option.required ? "keep_kana_boundary" : null;
-      record(key, op ? {op, doc: doc.number, sentence: sentence.number,
-        span: [unit.start, unit.end], choice: option.choice,
-        ...(cuts.length && cuts.length < offsets.length ? {cuts} : {})} : null);
+      const edit = readingSplitEdit(option, cut, activeCuts, mark, doc.state);
+      record(key, edit ? {...edit, doc: doc.number, sentence: sentence.number, span: [unit.start, unit.end]} : null);
       draw(focus);
     }, label);
     node.className = "boundary-join-toggle reading-split-toggle";
@@ -1659,7 +1644,9 @@ function dictionaryJoinKey(scope, cut) {
 function renderDictionaryBoundaries(doc, sentence, editing, footnotes) {
   const fragment = document.createDocumentFragment();
   const scope = doc.number + ":" + sentence.number;
-  const offered = new Set(sentence.dictionary_joins.map(choice => choice.cut));
+  const offered = new Set(sentence.dictionary_joins.filter(choice => !sentence.units.some(unit =>
+    unit.provisional_b && choice.start < unit.end && unit.start < choice.end &&
+    edits.get(scope + ":" + unit.start + ":split")?.op === "split_reading")).map(choice => choice.cut));
   const units = sentence.units;
   const selected = cut => editing && edits.has(dictionaryJoinKey(scope, cut));
   function marker(cut) {
@@ -1696,7 +1683,8 @@ function renderDictionaryBoundaries(doc, sentence, editing, footnotes) {
     }
     if (cuts.length) {
       fragment.append(renderUnit(doc, sentence, {...unit, layout: {dictionary: cuts}}, editing, footnotes, markers));
-    } else if (!isDictionaryCandidateUnit(sentence, unit) && (offered.has(unit.start) || offered.has(unit.end))) {
+    } else if (!unit.provisional_b && !isDictionaryCandidateUnit(sentence, unit) &&
+        (offered.has(unit.start) || offered.has(unit.end))) {
       fragment.append(renderUnit(doc, sentence, unit, editing, footnotes));
     } else {
       fragment.append(renderReadingSplit(doc, sentence, unit, editing, footnotes));
@@ -2454,6 +2442,11 @@ function renderDocument(doc) {
     line.append(label, text);
     if (actions) line.append(actions);
     row.append(line);
+    if (splitSuggestions && !replacedText && !row.classList.contains("skipped")) {
+      const words = sentence.units.filter(unit => readingSplits(unit, doc.state).some(option => option.kind === "provisional_b"));
+      if (words.length) row.append(element("p", "暫定B単位の初回確認「" + words.map(unit => unit.surface).join("」「") +
+        "」。= で結合、/ で分割。提出した区切りを次回からも使います。", "sentence-note"));
+    }
     for (const status of new Set([sentence.status, annotationStatus])) {
       if (!notes[status] || (completed && status === "boundary_review")) continue;
       const tentative = status === "boundary_review" && sentence.tentative_boundary;
@@ -2759,6 +2752,7 @@ const returnedReasons = {
   "document metadata changed": "文書の処理状態または設定が変わりました。",
   "sentence selection changed": "文の構成が変わりました。",
   "dictionary candidates changed": "辞書候補が変わりました。",
+  "provisional B review changed": "B単位の確認箇所が変わりました。",
   "document-wide edit overlaps changes": "文書全体の操作と更新が重なりました。",
   "sentence unavailable": "対象の文を利用できません。",
   "edited sentence changed": "編集した文が更新されました。",

@@ -148,8 +148,29 @@ export function reviewMarkOperation(unit) {
   return null;
 }
 
+export function readingSplits(unit, state) {
+  return (unit.split_suggestions ?? []).flatMap(({units: parts, kind, required}, choice) =>
+    (!["kana_boundary", "dictionary_candidate", "document_candidate", "provisional_b"].includes(kind) || state === "bulk") &&
+    (kind === "missing_kana_number" ? missingRequiredRuby(unit) :
+      parts.map(part => part.reading).join("") === unit.reading) ? [{parts, choice, required, kind}] : []);
+}
+
+export function splitOffsets(parts) {
+  let offset = 0;
+  return parts.slice(0, -1).map(part => offset += [...part.surface].length);
+}
+
+export function readingSplitEdit(option, cut, activeCuts, mark, state) {
+  const offsets = splitOffsets(option.parts);
+  const cuts = state === "bulk" && offsets.length > 1
+    ? offsets.filter(offset => offset === cut ? !activeCuts.includes(offset) : activeCuts.includes(offset))
+    : mark === "=" ? offsets : [];
+  const op = cuts.length ? "split_reading" : option.required ? "keep_kana_boundary" : null;
+  return op ? {op, choice: option.choice, ...(cuts.length && cuts.length < offsets.length ? {cuts} : {})} : null;
+}
+
 export function isDictionaryCandidateUnit(row, unit) {
-  return Boolean(unit?.reading && row.dictionary?.some(badge =>
+  return Boolean(unit?.reading && !unit.provisional_b && row.dictionary?.some(badge =>
     ["candidate", "proposed"].includes(badge.kind) && badge.span[0] === unit.start && badge.span[1] === unit.end &&
     badge.surface === unit.surface && badge.reading === unit.reading));
 }
@@ -351,7 +372,7 @@ export function repeatedGroup(doc, group, edits) {
     const units = row?.units?.filter(u => u.start < end && start < u.end);
     if (row?.status !== "draft" || row.dictionary_joins?.length || units?.[0]?.start !== start ||
         units.at(-1).end !== end || units.some(u => missingRequiredRuby(u) ||
-          u.split_suggestions?.some(item => item.required))) return [];
+          u.provisional_b || u.split_suggestions?.some(item => item.required || item.kind === "provisional_b"))) return [];
     if (["skip", "exclude"].includes(edits.get(doc.number + ":" + sentence + ":scope")?.op)) return [];
     const key = doc.number + ":" + sentence + ":" + start + ":repeated";
     return [{sentence, span: [start, end], key, units, edit: edits.get(key)}];
