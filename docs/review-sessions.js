@@ -82,7 +82,7 @@ const skipped = row => row.status.startsWith("skip_");
 const sentenceIn = (doc, number) => doc?.sentences.find(row => row.number === number && row.status !== "excluded");
 const spanUnit = (units, [start, end]) => units.find(unit => unit.start === start && unit.end === end);
 const sameSpan = (first, second) => first?.[0] === second?.[0] && first?.[1] === second?.[1];
-export const isReviewRangeEdit = action => ["clear", "mark_kana", "mark_number", "mark_symbol"].includes(action);
+export const isReviewRangeEdit = action => ["clear", "mark_kana", "mark_number", "mark_symbol", "mark_group"].includes(action);
 
 export function missingRequiredRuby(unit) {
   if (unit.reading || unit.surface === "〇" ||
@@ -225,7 +225,7 @@ export function editReplayBase(doc, edit) {
     return JSON.stringify([row.text, units.map(unit => [unit.start, unit.end, unit.reading]), row.direct_edits,
       row.detail?.map(note => [note.span, note.units])]);
   }
-  if (edit.op === "replace_range") {
+  if (edit.op === "replace_range" || edit.op === "mark_group") {
     const units = unitsIn(row, edit.span).map(unit => [unit.start, unit.end, unit.surface, unit.reading]);
     if (edit.learned_boundary) return JSON.stringify([units, row.learned_boundaries?.find(choice => sameSpan(choice.span, edit.span))]);
     return JSON.stringify(edit.group ? [units, doc.repeated_expressions?.find(group => group.surface === edit.group)] : units);
@@ -266,7 +266,7 @@ function replayableEdit(edit, doc, previous) {
   if (edit.op === "exclude") return base !== undefined;
   const available = availableRow(row), units = available?.units ?? [];
   if (edit.layout) return base !== undefined;
-  if (edit.op === "reading" || isReviewRangeEdit(edit.op)) {
+  if (edit.op === "reading" || (isReviewRangeEdit(edit.op) && edit.op !== "mark_group")) {
     const unit = spanUnit(units, edit.span);
     const mark = edit.op !== "clear" && edit.op !== "reading";
     if ((mark ? reviewMarkOperation(unit) !== edit.op : !unit?.target) || unit.reading !== edit.prior) return false;
@@ -278,6 +278,7 @@ function replayableEdit(edit, doc, previous) {
     case "replace_units": return edit.units.map(unit => unit.surface).join("") === row.text;
     case "revert": return Boolean(row.direct_edits);
     case "review_comment": return doc.state === "detail" && Boolean(row.detail?.length);
+    case "mark_group":
     case "replace_range": return edit.provisional_b ? doc.state === "bulk" && currentBase !== undefined :
       edit.learned_boundary ? doc.state === "bulk" &&
       row.learned_boundaries?.some(choice => sameSpan(choice.span, edit.span)) :
@@ -387,8 +388,10 @@ export function repeatedGroup(doc, group, edits) {
         units.at(-1).end !== end || units.some(u => missingRequiredRuby(u) ||
           u.provisional_b || u.split_suggestions?.some(item => item.required || item.kind === "provisional_b"))) return [];
     if (["skip", "exclude"].includes(edits.get(doc.number + ":" + sentence + ":scope")?.op)) return [];
-    const key = doc.number + ":" + sentence + ":" + start + ":repeated";
-    return [{sentence, span: [start, end], key, units, edit: edits.get(key)}];
+    const prefix = doc.number + ":" + sentence + ":" + start;
+    const key = prefix + ":repeated";
+    const candidateSplit = edits.get(prefix + ":split")?.op === "split_dictionary_candidate";
+    return [{sentence, span: [start, end], key, units, edit: edits.get(key), candidateSplit}];
   });
   const signatures = new Map();
   for (const {units} of members) {
@@ -511,18 +514,36 @@ export function repeatedReadingCandidates(layouts, start, end, base) {
   return {preferred, choices: [...readings.values()]};
 }
 
-function repeatedOperation(doc, group, member, units, individual) {
+function repeatedOperation(doc, group, member, units, individual, marked = false) {
   return {
-    op: "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,
+    op: marked ? "mark_group" : "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,
     ...(group.learned ? {learned_boundary: true} :
       group.provisional ? {provisional_b: group.provisional, individual} : {group: group.surface, individual}),
     units: units.map(({surface, reading}) => ({surface, reading})),
   };
 }
 
+export function linkedMembers(group) {
+  return group.members.filter(item => !item.edit?.individual && !item.candidateSplit);
+}
+
 export function repeatedChanges(doc, group, member, units, individual = member.edit?.individual ?? false) {
-  const selected = individual ? [member] : group.members.filter(item => !item.edit?.individual);
-  return selected.map(item => [item.key, repeatedOperation(doc, group, item, units, individual)]);
+  const selected = individual ? [member] : linkedMembers(group);
+  return selected.map(item => [item.key, repeatedOperation(doc, group, item, units, individual,
+    member.edit?.op === "mark_group")]);
+}
+
+// Keep each displayed layout in the browser so undo restores the previous edits,
+// even when two occurrences initially had different readings or boundaries.
+export function toggleRepeatedReview(doc, group, member) {
+  const individual = Boolean(member.edit?.individual);
+  const selected = individual ? [member] : linkedMembers(group);
+  const mark = member.edit?.op !== "mark_group";
+  return selected.map(item => {
+    const parts = repeatedUnits(group, item);
+    const reset = !mark && !individual && repeatedSignature(parts) === repeatedSignature(group.defaultUnits ?? item.units);
+    return [item.key, reset ? null : repeatedOperation(doc, group, item, parts, individual, mark)];
+  });
 }
 
 function repeatedSignature(units) {
@@ -530,23 +551,25 @@ function repeatedSignature(units) {
 }
 
 export function rejoinRepeated(doc, group, member) {
-  const peers = group.members.filter(item => !item.edit?.individual);
+  const peers = linkedMembers(group);
   const shared = peers.length ? repeatedUnits(group, peers[0]) : null;
   const baseline = group.defaultUnits ?? member.units;
   const units = shared && peers.every(peer => repeatedSignature(repeatedUnits(group, peer)) === repeatedSignature(shared))
     ? shared : baseline;
+  const marked = peers.length > 0 && peers.every(peer => peer.edit?.op === "mark_group");
   return {
     units,
-    changed: repeatedSignature(units) !== repeatedSignature(repeatedUnits(group, member)),
-    edit: repeatedSignature(units) === repeatedSignature(baseline) ? null :
-      repeatedOperation(doc, group, member, units, false),
+    changed: marked !== (member.edit?.op === "mark_group") ||
+      repeatedSignature(units) !== repeatedSignature(repeatedUnits(group, member)),
+    edit: !marked && repeatedSignature(units) === repeatedSignature(baseline) ? null :
+      repeatedOperation(doc, group, member, units, false, marked),
   };
 }
 
 export function repeatedDefaults(doc, group) {
   if (group.members.length < 2 || !group.defaultUnits) return [];
   const original = repeatedSignature(group.defaultUnits);
-  return group.members.filter(member => !member.edit && repeatedSignature(member.units) !== original)
+  return group.members.filter(member => !member.edit && !member.candidateSplit && repeatedSignature(member.units) !== original)
     .map(member => repeatedOperation(doc, group, member, group.defaultUnits, false));
 }
 
@@ -660,6 +683,10 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
     submission: crypto.randomUUID(),
     revisions,
     operations: operations.map(operation => {
+      if (operation.op === "mark_group") {
+        const {doc, sentence, span, group, individual} = operation;
+        return {op: "mark_group", doc, sentence, span, group, individual};
+      }
       if (operation.op === "review_comment") return operation;
       const {comment, override, ...publicOperation} = operation;
       const reference = [operation.doc, operation.sentence].join(":");

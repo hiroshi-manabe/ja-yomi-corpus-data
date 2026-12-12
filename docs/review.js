@@ -4,8 +4,8 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
-  learnedBoundaryGroup, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=skip-annotations";
+  learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits, toggleRepeatedReview,
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=linked-detail";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1050,20 +1050,25 @@ function bindReviewMark(box, doc, sentence, unit, action) {
   const layoutKey = unit.layout ? ":" + JSON.stringify(unit.layout) : "";
   const key = doc.number + ":" + sentence.number + ":" + unit.start + ":" + action.slice(5) + "-review" + layoutKey;
   const marked = edits.has(key);
-  box.classList.add("review-mark-control");
-  box.classList.toggle("cleared", marked);
-  box.setAttribute("role", "button");
-  box.setAttribute("aria-pressed", String(marked));
-  box.setAttribute("aria-label", unit.surface + "を詳細処理に送る");
-  box.dataset.focus = key;
-  box.tabIndex = 0;
-  const toggle = event => {
-    if (event.target.closest("button") || !canEdit()) return;
+  bindMarkButton(box, key, marked, unit.surface + "を詳細処理に送る", () => {
     record(key, marked ? null : {
       op: action, doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, ...(unit.layout ? {layout: unit.layout} : {})
     });
     draw(key);
+  });
+}
+
+function bindMarkButton(box, key, marked, label, change) {
+  box.classList.add("review-mark-control");
+  box.classList.toggle("cleared", marked);
+  box.setAttribute("role", "button");
+  box.setAttribute("aria-pressed", String(marked));
+  box.setAttribute("aria-label", label);
+  box.dataset.focus = key;
+  box.tabIndex = 0;
+  const toggle = event => {
+    if (!event.target.closest("button, a") && canEdit()) change();
   };
   box.addEventListener("click", toggle);
   box.addEventListener("keydown", event => {
@@ -1487,7 +1492,7 @@ function combineSplitParts(left, right) {
     choices: ruby.length ? [{reading, ruby}] : []};
 }
 
-function renderCandidateSplit(doc, sentence, unit, editing, footnotes) {
+function renderCandidateSplit(doc, sentence, unit, editing, footnotes, intact) {
   const scope = doc.number + ":" + sentence.number;
   const key = scope + ":" + unit.start + ":split";
   const split = editing ? edits.get(key) : null;
@@ -1517,7 +1522,10 @@ function renderCandidateSplit(doc, sentence, unit, editing, footnotes) {
     return node;
   }
   const marks = chars.slice(1).map((_, index) => index + 1);
-  if (!split) return renderUnit(doc, sentence, unit, editing, footnotes, marks.map(cut => ({cut, node: marker(cut)})));
+  if (!split) {
+    const markers = marks.map(cut => ({cut, node: marker(cut)}));
+    return intact ? intact(markers) : renderUnit(doc, sentence, unit, editing, footnotes, markers);
+  }
   const fragment = document.createDocumentFragment();
   const edges = [0, ...active, chars.length];
   for (const [i, end] of edges.slice(1).entries()) {
@@ -2135,9 +2143,9 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   const box = element("span", undefined, "repeated-expression");
   const units = repeatedUnits(group, member);
   const splitKey = doc.number + ":" + sentence.number + ":" + member.span[0] + ":split";
-  const candidateSplit = edits.get(splitKey)?.op === "split_dictionary_candidate";
+  const candidateSplit = member.candidateSplit;
   const individual = Boolean(member.edit?.individual || candidateSplit);
-  const count = group.members.filter(item => !item.edit?.individual).length;
+  const count = linkedMembers(group).length;
   const scope = group.learned ? "過去の区切りを適用" : individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
   const choices = [...group.layouts, ...group.suggestedLayouts.map(item => item.parts)];
   const layouts = new Map(choices.map(layout => [groupLayouts(layout), layout]));
@@ -2214,9 +2222,27 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   const free = !group.learned && whole && isDictionaryCandidateUnit(sentence, whole) &&
     (!member.edit || candidateSplit) &&
     [...whole.surface].length > 1 && !readingSplits(whole, doc.state).some(option => option.required);
-  if (free) box.append(renderCandidateSplit(doc, sentence, whole, editing, footnotes));
+  const marked = member.edit?.op === "mark_group";
+  const canMark = editing && !group.provisional && !group.learned;
+  const reviewKey = member.key + ":detail";
+  const reviewLabel = group.surface + "全体を詳細処理に送る · " + scope;
+  function toggleReview() {
+    if (!canEdit()) return;
+    for (const [key, change] of toggleRepeatedReview(doc, group, member)) storeEdit(key, change);
+    rememberWork();
+    draw(marked ? member.key + ":ruby:0:0" : reviewKey);
+  }
+  if (marked) {
+    const range = element("span", undefined, "unit cleared");
+    const [start, end] = member.span;
+    range.reviewUnit = {start, end, surface: group.surface};
+    range.append(renderSourceText(group.surface, start, sentence));
+    range.title = group.surface + "の詳細処理を取り消す · " + scope;
+    if (canMark) bindMarkButton(range, reviewKey, true, range.title, toggleReview);
+    box.append(range);
+  } else if (candidateSplit) box.append(renderCandidateSplit(doc, sentence, whole, editing, footnotes));
   let offset = 0;
-  for (const [i, part] of free ? [] : units.entries()) {
+  for (const [i, part] of marked || candidateSplit ? [] : units.entries()) {
     const start = member.span[0] + offset;
     const end = start + [...part.surface].length;
     const source = member.units.find(unit => unit.start === start && unit.end === end && unit.reading === part.reading);
@@ -2248,17 +2274,29 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const cycle = orderedReadingChoices({...unit, reading: candidates.preferred});
     const canCycle = cycle.some(reading => reading !== part.reading);
     const key = member.key + ":ruby:" + i;
-    const rendered = renderUnit(doc, sentence, unit, editing && target && canCycle, footnotes, markers, indexAt => ({
-      key, scope, displayed: part.reading, choices: cycle, next() {
-        const reading = cycle[(cycle.indexOf(part.reading) + 1) % cycle.length];
-        save(units.map((piece, j) => i === j ? {...piece, reading} : piece), key + ":" + indexAt);
-      },
-    }));
-    box.append(rendered);
+    function render(boundaries) {
+      const node = renderUnit(doc, sentence, unit, editing && target && (canCycle || canMark), footnotes, boundaries,
+        indexAt => ({
+          key, scope: canMark ? reviewLabel : scope, displayed: part.reading, choices: cycle,
+          clear: canMark ? toggleReview : undefined,
+          next() {
+            const next = cycle.indexOf(part.reading) + 1;
+            if (canMark && next >= cycle.length && !cycle.includes(null)) return toggleReview();
+            const reading = cycle[next % cycle.length];
+            save(units.map((piece, j) => i === j ? {...piece, reading} : piece), key + ":" + indexAt);
+          },
+        }));
+      if (canMark && !target) {
+        node.title = reviewLabel;
+        bindMarkButton(node, key + ":0", false, reviewLabel, toggleReview);
+      }
+      return node;
+    }
+    box.append(free ? renderCandidateSplit(doc, sentence, whole, editing, footnotes, render) : render(markers));
     offset = end - member.span[0];
     if (currentCuts.includes(offset)) box.append(marker(offset));
   }
-  if (!free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
+  if (!marked && !free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
     const cuts = splitOffsets(layout);
     const union = [...new Set([...cuts, ...currentCuts])].sort((a, b) => a - b);
     const distance = union.filter(cut => cuts.includes(cut) !== currentCuts.includes(cut)).length;
@@ -2302,6 +2340,8 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       const peer = group.provisional && group.members.find(item => !item.edit?.individual);
       const inherited = peer ? provisionalReadings(doc, peer).map(([, edit]) => copyProvisionalReading(edit, member)) : [];
       const difference = own.length || inherited.length ? "個別の読みと区切りを連動側に合わせます。" :
+        marked !== (updated.edit?.op === "mark_group") ?
+          (marked ? "この箇所の詳細処理を取り消します。" : "この箇所も詳細処理に送ります。") :
         updated.changed ? printUnits(units) + " → " + printUnits(updated.units) : "";
       if (difference && !confirm("この箇所を連動に戻しますか？\n\n" + difference)) return;
       for (const [key] of own) storeEdit(key, null);
@@ -2791,7 +2831,7 @@ async function showActiveWork() {
 }
 
 const returnedLabels = {
-  reading: "読みの変更", clear: "読みの取り消し", mark_kana: "詳細処理へ", mark_number: "詳細処理へ", mark_symbol: "詳細処理へ",
+  reading: "読みの変更", clear: "読みの取り消し", mark_kana: "詳細処理へ", mark_number: "詳細処理へ", mark_symbol: "詳細処理へ", mark_group: "連動表現を詳細処理へ",
   skip: "スキップ", unskip: "スキップ解除", exclude: "除外", replace_units: "文の編集",
   replace_range: "範囲の編集", resolve_boundary: "区切りの選択", join_dictionary_boundaries: "辞書の区切りを結合",
   split_reading: "読みの分割", keep_kana_boundary: "区切りを維持", review_comment: "コメント", revert: "元に戻す",
