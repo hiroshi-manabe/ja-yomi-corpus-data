@@ -111,23 +111,67 @@ export function splitReading(whole, left, right, words) {
   return found.filter(option => option.score === best);
 }
 
-export function allocateRangeReadings(surfaces, reference, words) {
+// Source positions count code points within this detail item. A cut maps to a
+// kana offset only for the same combined reading. Individual parts can still
+// help when the reviewer changes just one side of a merged reading.
+export function rememberRangeReadings(units, history = {parts: {}, cuts: {}}) {
+  let start = 0, joined = "";
+  const cuts = {};
+  for (const {surface, reading} of units) {
+    const end = start + [...surface].length;
+    history.parts[start + ":" + end] = reading;
+    joined += reading ?? "";
+    cuts[end] = joined.length;
+    start = end;
+  }
+  Object.assign(history.cuts[joined] ??= {}, cuts);
+  return history;
+}
+
+export function repartitionDetail(surfaces, reference, original, history, words) {
+  const current = rememberRangeReadings(reference);
+  const initial = rememberRangeReadings(original);
+  const joined = reference.map(unit => unit.reading ?? "").join("");
+  let start = 0;
+  const hints = surfaces.map(surface => {
+    const end = start + [...surface].length;
+    const key = start + ":" + end;
+    start = end;
+    return {fixed: current.cuts[joined][end], unchanged: current.parts[key],
+      remembered: history?.cuts[joined]?.[end], edited: history?.parts[key],
+      originalCut: initial.cuts[joined]?.[end], original: initial.parts[key]};
+  });
+  const readings = allocateRangeReadings(surfaces, reference, words, hints);
+  return {ambiguous: !readings, units: surfaces.map((surface, i) => ({
+    surface, reading: readings ? readings[i] : hints[i].unchanged ?? null,
+  }))};
+}
+
+export function allocateRangeReadings(surfaces, reference, words, hints = null) {
   const joined = reference.map(unit => unit.reading || "").join("");
   const memo = new Map();
+  const base = surfaces.length + 1;
   function solve(i, offset) {
     if (i === surfaces.length) return offset === joined.length ? {score: 0, ways: 1, readings: []} : null;
     const key = i + ":" + offset;
     if (memo.has(key)) return memo.get(key);
     const surface = surfaces[i];
     const known = words[surface] ?? words[surface.normalize("NFKC")] ?? [];
+    const hint = hints?.[i];
     let best = null;
-    for (let end = offset; end <= joined.length; end++) {
+    const first = Math.max(offset, hint?.fixed ?? offset), last = hint?.fixed ?? joined.length;
+    for (let end = first; end <= last; end++) {
       const reading = joined.slice(offset, end) || null;
       if (!validReading({surface, reading}) || (!reading && /[\p{Script=Katakana}\p{Script=Hiragana}ー]/u.test(surface))) continue;
       const suffix = solve(i + 1, end);
       if (!suffix) continue;
-      const score = suffix.score + Number(known.includes(reading)) +
+      // In detail review each stronger match beats all lower-ranked matches
+      // combined. Only consider allocations that consume the current reading.
+      const bonus = hint ?
+        base ** 4 * Number(hint.remembered === end) + base ** 3 * Number(hint.edited === reading) +
+        base ** 2 * Number(hint.originalCut === end) + base * Number(hint.original === reading) :
         2 * Number(reference.some(unit => unit.surface === surface && unit.reading === reading));
+      const score = suffix.score + Number(known.includes(reading)) + bonus;
       if (!best || score > best.score) best = {score, ways: suffix.ways, readings: [reading, ...suffix.readings]};
       else if (score === best.score) best.ways += suffix.ways;
     }

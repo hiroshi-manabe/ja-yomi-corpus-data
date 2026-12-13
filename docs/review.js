@@ -1,11 +1,12 @@
-import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=latin-word-readings";
+import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
+  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=detail-reading-history";
 import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=linked-unit-marks";
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=detail-reading-history";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1868,7 +1869,7 @@ function detailComment(doc, sentence) {
     const comment = field.value.trim();
     if (!prior && comment) {
       const {changes, drafts} = detailWork(scope);
-      if ((changes.length || drafts.length) &&
+      if ((changes.length || drafts.some(key => !editors.get(key).historyOnly)) &&
           !confirm("コメントを提出すると、この行の区切り・読みの編集と辞書登録の指定は提出されません。続けますか？")) {
         field.value = "";
         return;
@@ -1918,11 +1919,12 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
   const markers = element("div", undefined, "range-markers");
   const baseline = saved?.units ?? original;
   const units = structuredClone(baseline);
-  const draft = editors.get(key) ?? {units, reference: structuredClone(units), register: saved?.register ?? []};
+  const local = editors.get(key);
+  const draft = local?.units ? local : {units, reference: structuredClone(units), history: local?.history,
+    register: saved?.register ?? []};
   if (!saved && !editors.has(key) && preferred && preferred.join("") === chars.join("") &&
       JSON.stringify(preferred) !== JSON.stringify(original.map(unit => unit.surface))) {
-    const readings = allocateRangeReadings(preferred, original, doc.split_readings ?? {});
-    draft.units = preferred.map((surface, i) => ({surface, reading: readings?.[i] ?? null}));
+    draft.units = repartitionDetail(preferred, original, original, draft.history, doc.split_readings ?? {}).units;
     draft.warning = "読みを確認してください。";
     editors.set(key, draft);
   }
@@ -1942,7 +1944,9 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
       editors.set(key, draft);
       rememberWork();
     } else {
-      editors.delete(key);
+      // Keep local split history even if the edit now matches the published layout.
+      if (draft.history) editors.set(key, {historyOnly: true, history: draft.history});
+      else editors.delete(key);
       record(key, printUnits(draft.units) === printUnits(original) && !draft.register.length ? null : {
         op: "replace_range", doc: doc.number, sentence: sentence.number, span, units: structuredClone(draft.units),
         ...(draft.register.length ? {register: structuredClone(draft.register)} : {})
@@ -1971,14 +1975,16 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
         if (draft.register.some(affected) && !await confirmRegistrationBoundaryChange()) return;
         if (!box.isConnected || !canEdit()) return;
         draft.register = draft.register.filter(unit => !affected(unit));
-        if (!draft.warning && validUnits()) draft.reference = structuredClone(draft.units);
+        if (!draft.warning && validUnits()) {
+          draft.reference = structuredClone(draft.units);
+          draft.history = rememberRangeReadings(draft.units, draft.history);
+        }
         if (!cuts.delete(at)) cuts.add(at);
         const edges = [0, ...[...cuts].sort((a,b) => a-b), chars.length];
         const surfaces = edges.slice(0,-1).map((start,j) => chars.slice(start,edges[j+1]).join(""));
-        const values = allocateRangeReadings(surfaces, draft.reference, doc.split_readings ?? {});
-        draft.units = surfaces.map((surface,j) => ({surface,
-          reading: values ? values[j] : draft.reference.find(unit => unit.surface === surface)?.reading ?? null}));
-        saveRange(values ? "" : "元の読みを一意に振り分けられません。読みを確認してください。");
+        const result = repartitionDetail(surfaces, draft.reference, original, draft.history, doc.split_readings ?? {});
+        draft.units = result.units;
+        saveRange(result.ambiguous ? "元の読みを一意に振り分けられません。読みを確認してください。" : "");
         render();
         markers.querySelectorAll("button")[i]?.focus();
       }, char + " と " + chars[i+1] + (cuts.has(at) ? " を結合" : " を分割"));
@@ -2026,7 +2032,7 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
       rows.append(item);
     }
     box.append(markers, rows, element("small", "元の読み " +
-      (originalReading ?? draft.reference.map(unit => unit.reading ?? "").join(""))),
+      (originalReading ?? original.map(unit => unit.reading ?? "").join(""))),
       status);
   }
   render();
@@ -3318,6 +3324,7 @@ async function prepareIssue(event) {
       }
     }
     const unfinished = [...editors.keys()].filter(key => {
+      if (editors.get(key).historyOnly) return false;
       const [doc, sentence] = key.split(":");
       return chosen.has(Number(doc)) && !edits.has(doc + ":" + sentence + ":review-comment");
     });
