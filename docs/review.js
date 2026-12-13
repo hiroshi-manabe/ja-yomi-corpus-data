@@ -4,8 +4,8 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
-  learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits, toggleRepeatedReview,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=numeric-boundaries";
+  learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=linked-unit-marks";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -993,19 +993,33 @@ function readingChoiceKeys(doc, sentence, unit) {
   return [key, unit.layout?.choice === null ? base : key];
 }
 
-// Reading edits run after the chosen partition. Keep the draft for each
-// partition so toggling back also restores its readings.
+function reviewMarkKey(doc, sentence, start, action, layout) {
+  return doc + ":" + sentence + ":" + start + ":" + action.slice(5) + "-review" +
+    (layout ? ":" + JSON.stringify(layout) : "");
+}
+
+// Keep the readings and detail marks for each provisional partition.
 function copyProvisionalReading(edit, member) {
   const offset = member.span[0] - edit.layout.provisional;
   const layout = {...edit.layout, provisional: member.span[0]};
   const span = edit.span.map(point => point + offset);
-  const key = edit.doc + ":" + member.sentence + ":" + span[0] + ":" + JSON.stringify(layout);
+  const key = edit.op.startsWith("mark_") ? reviewMarkKey(edit.doc, member.sentence, span[0], edit.op, layout) :
+    edit.doc + ":" + member.sentence + ":" + span[0] + ":" + JSON.stringify(layout);
   return [key, {...edit, sentence: member.sentence, span, layout}];
 }
 
 function provisionalReadings(doc, member) {
   return [...edits].filter(([, edit]) => edit.doc === doc.number && edit.sentence === member.sentence &&
-    edit.layout?.provisional === member.span[0] && ["reading", "clear"].includes(edit.op));
+    edit.layout?.provisional === member.span[0] && (edit.op === "reading" || isReviewRangeEdit(edit.op)));
+}
+
+function saveUnitEdit(key, edit, reset, linked) {
+  if (!linked) return record(key, reset ? null : edit);
+  for (const member of linked) {
+    const [peerKey, peerEdit] = copyProvisionalReading(edit, member);
+    storeEdit(peerKey, reset ? null : peerEdit);
+  }
+  rememberWork();
 }
 
 function readingChoice(doc, sentence, unit, indexAt, linked = null) {
@@ -1021,13 +1035,7 @@ function readingChoice(doc, sentence, unit, indexAt, linked = null) {
     const edit = {op: clear ? "clear" : "reading", doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, reading,
       ...(unit.layout ? {layout: unit.layout} : {})};
-    if (linked) {
-      for (const member of linked) {
-        const [peerKey, peerEdit] = copyProvisionalReading(edit, member);
-        storeEdit(peerKey, reset ? null : peerEdit);
-      }
-      rememberWork();
-    } else record(key, reset ? null : edit);
+    saveUnitEdit(key, edit, reset, linked);
     draw(key + ":" + indexAt);
   }
   return {key, displayed, choices, cleared, clear: () => change(null, true), next: () => {
@@ -1046,15 +1054,14 @@ function readingChoice(doc, sentence, unit, indexAt, linked = null) {
   }};
 }
 
-function bindReviewMark(box, doc, sentence, unit, action) {
-  const layoutKey = unit.layout ? ":" + JSON.stringify(unit.layout) : "";
-  const key = doc.number + ":" + sentence.number + ":" + unit.start + ":" + action.slice(5) + "-review" + layoutKey;
+function bindReviewMark(box, doc, sentence, unit, action, linked) {
+  const key = reviewMarkKey(doc.number, sentence.number, unit.start, action, unit.layout);
   const marked = edits.has(key);
   bindMarkButton(box, key, marked, unit.surface + "を詳細処理に送る", () => {
-    record(key, marked ? null : {
+    saveUnitEdit(key, {
       op: action, doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, ...(unit.layout ? {layout: unit.layout} : {})
-    });
+    }, marked, linked);
     draw(key);
   });
 }
@@ -1108,7 +1115,7 @@ function alwaysHighlightReading(unit) {
 }
 
 function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
-                    chooseReading = i => readingChoice(doc, sentence, unit, i)) {
+                    chooseReading = i => readingChoice(doc, sentence, unit, i), linked = null) {
   const box = element("span", undefined, "unit");
   box.reviewUnit = unit;
   const chars = [...unit.surface];
@@ -1141,7 +1148,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     appendSurface(box, 0, chars.length);
     const mark = reviewMarkOperation(unit);
     if (editing && mark && (doc.state === "bulk" || doc.state === "completed" && mark === "mark_symbol")) {
-      bindReviewMark(box, doc, sentence, unit, mark);
+      bindReviewMark(box, doc, sentence, unit, mark, linked);
     }
     return box;
   }
@@ -1221,7 +1228,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     trigger.title = [description, box.title, control.scope,
       control.clear ? "クリックで変更、長押しで消去" : "クリックで読みを切り替え"].filter(Boolean).join(" · ");
     trigger.setAttribute("aria-label", trigger.title);
-    if (edits.has(control.key)) ruby.classList.add(control.cleared ? "cleared" : "edited");
+    if (control.cleared || edits.has(control.key)) ruby.classList.add(control.cleared ? "cleared" : "edited");
     bindRuby(ruby, chooseReading(i));
     box.append(ruby);
     end = stop;
@@ -1799,6 +1806,12 @@ function bulkClearedRanges(doc, sentence, units) {
   const marked = new Set();
   for (const [key, op] of edits) {
     if (!key.startsWith(prefix) || !isReviewRangeEdit(op.op)) continue;
+    if (op.op === "mark_group") {
+      for (const [start, end] of op.marks ?? [op.span]) {
+        for (const unit of units) if (start <= unit.start && unit.end <= end) marked.add(unit);
+      }
+      continue;
+    }
     const unit = bySpan.get(op.span.join(":"));
     if (!unit || (op.layout && JSON.stringify(unit.layout) !== JSON.stringify(op.layout))) continue;
     if (!op.layout && unit.layout?.choice != null) continue;
@@ -2168,10 +2181,14 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   box.classList.toggle("stage-change", (!group.contextual && group.layouts.length > 1) ||
     Boolean(member.edit && printUnits(units) !== printUnits(baseline)));
 
-  function save(parts, focus, separate = individual) {
+  const reviewOffsets = repeatedReviewOffsets(member);
+  function save(parts, focus, separate = individual, offsets = reviewOffsets) {
     if (!canEdit()) return;
-    const reset = (group.learned || group.provisional && !separate) && printUnits(parts) === printUnits(baseline);
-    for (const [key, op] of repeatedChanges(doc, group, member, parts, separate)) {
+    const changes = repeatedChanges(doc, group, member, parts, separate, offsets);
+    if (!changes) return notice("詳細処理の範囲をまたいで結合するには、先に印を外してください。");
+    const reset = !offsets.size && !separate && (group.learned || group.provisional || group.defaultUnits) &&
+      printUnits(parts) === printUnits(baseline);
+    for (const [key, op] of changes) {
       storeEdit(key, reset ? null : op);
     }
     rememberWork();
@@ -2231,6 +2248,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     (!member.edit || candidateSplit) &&
     [...whole.surface].length > 1 && !readingSplits(whole, doc.state).some(option => option.required);
   const marked = member.edit?.op === "mark_group";
+  const wholeMarked = group.learned && marked;
   const canMark = editing && !group.provisional && (!group.learned || group.contextual);
   const reviewKey = member.key + ":detail";
   const reviewLabel = group.surface + "全体を詳細処理に送る · " + scope;
@@ -2240,7 +2258,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     rememberWork();
     draw(marked ? member.key + ":ruby:0:0" : reviewKey);
   }
-  if (marked) {
+  if (wholeMarked) {
     const range = element("span", undefined, "unit cleared");
     const [start, end] = member.span;
     range.reviewUnit = {start, end, surface: group.surface};
@@ -2250,7 +2268,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     content.append(range);
   } else if (candidateSplit) content.append(renderCandidateSplit(doc, sentence, whole, editing, footnotes));
   let offset = 0;
-  for (const [i, part] of marked || candidateSplit ? [] : units.entries()) {
+  for (const [i, part] of wholeMarked || candidateSplit ? [] : units.entries()) {
     const start = member.span[0] + offset;
     const end = start + [...part.surface].length;
     const source = member.units.find(unit => unit.start === start && unit.end === end && unit.reading === part.reading);
@@ -2274,7 +2292,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       if (!currentCuts.length) unit.choices = source.choices.filter(choice => peers.every(peer =>
         peer.units[0].choices.some(option => option.reading === choice.reading)));
       content.append(renderUnit(doc, sentence, unit, editing, footnotes, markers,
-        indexAt => readingChoice(doc, sentence, unit, indexAt, peers)));
+        indexAt => readingChoice(doc, sentence, unit, indexAt, peers), peers));
       offset = end - member.span[0];
       if (currentCuts.includes(offset)) content.append(marker(offset));
       continue;
@@ -2282,21 +2300,41 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const cycle = orderedReadingChoices({...unit, reading: candidates.preferred});
     const canCycle = cycle.some(reading => reading !== part.reading);
     const key = member.key + ":ruby:" + i;
+    const from = start - member.span[0], to = end - member.span[0];
+    const cleared = reviewOffsets.has(from);
+    const markLabel = group.learned ? reviewLabel : part.surface +
+      (cleared ? "の詳細処理を取り消す · " : "を詳細処理に送る · ") + scope;
+    function changeReview(on, focus, parts = units) {
+      if (group.learned) return toggleReview();
+      // Clearing a ruby withdraws the last choice. Keep the original as context for review.
+      if (on && target && cycle.length) {
+        parts = units.map((piece, j) => i === j ? {...piece, reading: cycle[0]} : piece);
+      }
+      const next = new Set(reviewOffsets);
+      for (let pos = from; pos < to; pos++) {
+        if (on) next.add(pos);
+        else next.delete(pos);
+      }
+      save(parts, focus, individual, next);
+    }
     function render(boundaries) {
       const node = renderUnit(doc, sentence, unit, editing && target && (canCycle || canMark), footnotes, boundaries,
         indexAt => ({
-          key, scope: canMark ? reviewLabel : scope, displayed: part.reading, choices: cycle,
-          clear: canMark ? toggleReview : undefined,
+          key, scope: canMark ? markLabel : scope, cleared, displayed: cleared ? null : part.reading, choices: cycle,
+          clear: canMark ? () => changeReview(true, key + ":" + indexAt) : undefined,
           next() {
-            const next = cycle.indexOf(part.reading) + 1;
-            if (canMark && next >= cycle.length && !cycle.includes(null)) return toggleReview();
-            const reading = cycle[next % cycle.length];
-            save(units.map((piece, j) => i === j ? {...piece, reading} : piece), key + ":" + indexAt);
+            const next = cleared ? 0 : cycle.indexOf(part.reading) + 1;
+            const focus = key + ":" + indexAt;
+            if (!cleared && canMark && next >= cycle.length && !cycle.includes(null)) return changeReview(true, focus);
+            const reading = cycle.length ? cycle[next % cycle.length] : part.reading;
+            const parts = units.map((piece, j) => i === j ? {...piece, reading} : piece);
+            if (cleared) changeReview(false, focus, parts);
+            else save(parts, focus);
           },
         }));
       if (canMark && !target) {
-        node.title = reviewLabel;
-        bindMarkButton(node, key + ":0", false, reviewLabel, toggleReview);
+        node.title = markLabel;
+        bindMarkButton(node, key + ":0", cleared, markLabel, () => changeReview(!cleared, key + ":0"));
       }
       return node;
     }
@@ -2304,7 +2342,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     offset = end - member.span[0];
     if (currentCuts.includes(offset)) content.append(marker(offset));
   }
-  if (!marked && !free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
+  if (!wholeMarked && !free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
     const cuts = splitOffsets(layout);
     const union = [...new Set([...cuts, ...currentCuts])].sort((a, b) => a - b);
     const distance = union.filter(cut => cuts.includes(cut) !== currentCuts.includes(cut)).length;
@@ -2347,9 +2385,10 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       const own = group.provisional ? provisionalReadings(doc, member) : [];
       const peer = group.provisional && group.members.find(item => !item.edit?.individual);
       const inherited = peer ? provisionalReadings(doc, peer).map(([, edit]) => copyProvisionalReading(edit, member)) : [];
-      const difference = own.length || inherited.length ? "個別の読みと区切りを連動側に合わせます。" :
+      const difference = own.length || inherited.length ? "読み・区切りと詳細処理の範囲を連動側に合わせます。" :
         marked !== (updated.edit?.op === "mark_group") ?
           (marked ? "この箇所の詳細処理を取り消します。" : "この箇所も詳細処理に送ります。") :
+        marked && updated.changed ? "詳細処理の範囲と読み・区切りを連動側に合わせます。" :
         updated.changed ? printUnits(units) + " → " + printUnits(updated.units) : "";
       if (difference && !confirm("この箇所を連動に戻しますか？\n\n" + difference)) return;
       for (const [key] of own) storeEdit(key, null);
@@ -2899,7 +2938,8 @@ function renderReturnedIssues() {
 
 function returnProposal(op, row) {
   const span = op.span && row?.text && [...row.text].slice(...op.span).join("");
-  const detail = op.units ? printUnits(op.units) : op.op === "reading"
+  const detail = op.marks && row?.text ? op.marks.map(range => [...row.text].slice(...range).join("")).join(" / ")
+    : op.units ? printUnits(op.units) : op.op === "reading"
     ? [span, op.prior, "→", op.reading].filter(Boolean).join(" ")
     : op.comment ?? (op.op === "resolve_boundary" ? (op.join ? "結合" : "分割") : span);
   return (returnedLabels[op.op] ?? op.op) + (detail ? " · " + detail : "");

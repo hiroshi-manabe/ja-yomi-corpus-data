@@ -514,12 +514,38 @@ export function repeatedReadingCandidates(layouts, start, end, base) {
   return {preferred, choices: [...readings.values()]};
 }
 
-function repeatedOperation(doc, group, member, units, individual, marked = false) {
+// Translate between sentence offsets in the issue and character offsets shared by peers.
+export function repeatedReviewOffsets(member) {
+  const selected = new Set();
+  if (member.edit?.op === "mark_group") {
+    for (const [start, end] of member.edit.marks ?? [member.span]) {
+      for (let i = start; i < end; i++) selected.add(i - member.span[0]);
+    }
+  }
+  return selected;
+}
+
+function reviewParts(units, selected) {
+  const parts = [];
+  let start = 0;
+  for (const unit of units) {
+    const end = start + [...unit.surface].length;
+    const marked = selected.has(start);
+    // A new boundary can divide selected text, but a merge must not enlarge it.
+    for (let i = start + 1; i < end; i++) if (selected.has(i) !== marked) return null;
+    if (marked) parts.push([start, end]);
+    start = end;
+  }
+  return parts;
+}
+
+function repeatedOperation(doc, group, member, units, individual, marks = []) {
   return {
-    op: marked ? "mark_group" : "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,
+    op: marks.length ? "mark_group" : "replace_range", doc: doc.number, sentence: member.sentence, span: member.span,
     ...(group.learned ? {learned_boundary: true} :
       group.provisional ? {provisional_b: group.provisional, individual} : {group: group.surface, individual}),
-    units: units.map(({surface, reading}) => ({surface, reading})),
+    ...(marks.length && !group.learned ? {marks: marks.map(span => span.map(pos => member.span[0] + pos))} : {}),
+    units: units.map(({surface, reading = null}) => ({surface, reading})),
   };
 }
 
@@ -527,10 +553,12 @@ export function linkedMembers(group) {
   return group.members.filter(item => !item.edit?.individual && !item.candidateSplit);
 }
 
-export function repeatedChanges(doc, group, member, units, individual = member.edit?.individual ?? false) {
+export function repeatedChanges(doc, group, member, units, individual = member.edit?.individual ?? false,
+                                offsets = repeatedReviewOffsets(member)) {
+  const marks = reviewParts(units, offsets);
+  if (!marks) return null;
   const selected = individual ? [member] : linkedMembers(group);
-  return selected.map(item => [item.key, repeatedOperation(doc, group, item, units, individual,
-    member.edit?.op === "mark_group")]);
+  return selected.map(item => [item.key, repeatedOperation(doc, group, item, units, individual, marks)]);
 }
 
 // Keep each displayed layout in the browser so undo restores the previous edits,
@@ -542,7 +570,9 @@ export function toggleRepeatedReview(doc, group, member) {
   return selected.map(item => {
     const parts = repeatedUnits(group, item);
     const reset = !mark && !individual && repeatedSignature(parts) === repeatedSignature(group.defaultUnits ?? item.units);
-    return [item.key, reset ? null : repeatedOperation(doc, group, item, parts, individual, mark)];
+    const operation = repeatedOperation(doc, group, item, parts, individual);
+    if (mark) operation.op = "mark_group";
+    return [item.key, reset ? null : operation];
   });
 }
 
@@ -556,13 +586,14 @@ export function rejoinRepeated(doc, group, member) {
   const baseline = group.defaultUnits ?? member.units;
   const units = shared && peers.every(peer => repeatedSignature(repeatedUnits(group, peer)) === repeatedSignature(shared))
     ? shared : baseline;
-  const marked = peers.length > 0 && peers.every(peer => peer.edit?.op === "mark_group");
+  const marks = peers.length ? reviewParts(units, repeatedReviewOffsets(peers[0])) ?? [] : [];
+  const current = reviewParts(repeatedUnits(group, member), repeatedReviewOffsets(member));
   return {
     units,
-    changed: marked !== (member.edit?.op === "mark_group") ||
+    changed: JSON.stringify(marks) !== JSON.stringify(current) ||
       repeatedSignature(units) !== repeatedSignature(repeatedUnits(group, member)),
-    edit: !marked && repeatedSignature(units) === repeatedSignature(baseline) ? null :
-      repeatedOperation(doc, group, member, units, false, marked),
+    edit: !marks.length && repeatedSignature(units) === repeatedSignature(baseline) ? null :
+      repeatedOperation(doc, group, member, units, false, marks),
   };
 }
 
@@ -686,7 +717,8 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
       if (operation.op === "mark_group") {
         const {doc, sentence, span, group, individual} = operation;
         if (operation.learned_boundary) return {op: "mark_group", doc, sentence, span, learned_boundary: true};
-        return {op: "mark_group", doc, sentence, span, group, individual};
+        return {op: "mark_group", doc, sentence, span, group, individual,
+          ...(operation.marks ? {marks: operation.marks, units: operation.units} : {})};
       }
       if (operation.op === "review_comment") return operation;
       const {comment, override, ...publicOperation} = operation;
