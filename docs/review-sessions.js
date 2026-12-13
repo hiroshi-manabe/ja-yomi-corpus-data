@@ -40,7 +40,14 @@ export function reconcileSubmissions(sessions, receipts = {}) {
 }
 
 export function returnedScope(session) {
-  return [...session.docs.map(doc => doc.number), ...(session.payload.drop_returned ?? [])];
+  return [...session.docs.map(doc => doc.number), ...(session.payload?.drop_returned ?? [])];
+}
+
+export function pendingReturn(session, index) {
+  const parent = session.returnOf ?? session.payload?.return_of;
+  if (!parent) return true;
+  const pending = index.submission_receipts?.[parent]?.returned ?? [];
+  return returnedScope(session).every(number => pending.some(item => item.doc === number && !item.child));
 }
 
 export function returnedReviewState(submission, receipt, sessions) {
@@ -692,6 +699,101 @@ export const isAnnotationEdit = op =>
   isReviewRangeEdit(op.op) || ["replace_range", "replace_units", "reading", "split_reading", "keep_kana_boundary", "resolve_boundary",
     "split_dictionary_candidate", "join_dictionary_boundaries", "revert"].includes(op.op);
 
+export function reviewMarkKey(doc, sentence, start, action, layout) {
+  return doc + ":" + sentence + ":" + start + ":" + action.slice(5) + "-review" +
+    (layout ? ":" + JSON.stringify(layout) : "");
+}
+
+// The issue contains the selected partition only. Recover its editor key so a
+// later boundary toggle can hide and restore the correct reading.
+function returnedLayout(doc, row, [start, end], ops, groups) {
+  const join = row.tentative_boundary?.joins?.find(({cut}) => start <= cut && cut <= end);
+  if (join) return {rule: join.rule, join: start < join.cut && join.cut < end};
+  const cuts = ops.find(op => op.op === "join_dictionary_boundaries")?.cuts.filter(cut => start < cut && cut < end);
+  if (cuts?.length) return {dictionary: cuts.sort((a, b) => a - b)};
+  const unit = row.units?.find(unit => unit.start <= start && end <= unit.end);
+  if (!unit) return;
+  const split = ops.find(op => op.op === "split_reading" && op.span[0] === unit.start);
+  if (split) return {split: unit.start, choice: split.choice, ...(split.cuts ? {cuts: split.cuts} : {})};
+  if (groups.get(row.number + ":" + unit.start)?.group.provisional) {
+    const parts = ops.find(op => op.provisional_b && op.span[0] === unit.start)?.units;
+    return {provisional: unit.start, cuts: parts ? splitOffsets(parts) : []};
+  }
+  const options = readingSplits(unit, doc.state);
+  if (options.length && !(doc.state === "bulk" && isDictionaryCandidateUnit(row, unit) &&
+      !options.some(option => option.required) && [...unit.surface].length > 1)) {
+    return {split: unit.start, choice: null};
+  }
+}
+
+// Only trust replay positions in the verified issue on the exact revision
+// checked by the importer. Keep conflicting proposals visible for manual review.
+export function returnedSession(original, item, doc) {
+  const {number, revision, state} = doc;
+  if (number !== item.doc || !["bulk", "detail", "completed"].includes(state)) {
+    throw new Error("この文書は現在編集できません。");
+  }
+  const session = {id: crypto.randomUUID(), phase: "active", returnOf: original.submission,
+    mode: state === "completed" ? "completed" : "in-progress", queue: state === "detail" ? "detail" : "bulk",
+    docs: [{number, revision}], editors: [], boundaryJoins: [], unapplied: []};
+  const edits = new Map(), bySentence = new Map();
+  const save = (key, op) => edits.set(key, {...op, replayBase: editReplayBase(doc, op)});
+  original.operations.forEach((op, i) => {
+    if (op.doc !== number || ["approve_details", "approve_bulk"].includes(op.op)) return;
+    if (revision !== item.revision || !item.replay.includes(i) || op.private_comment || op.override_ranges) {
+      session.unapplied.push(op);
+      return;
+    }
+    if (!bySentence.has(op.sentence)) bySentence.set(op.sentence, []);
+    bySentence.get(op.sentence).push(op);
+  });
+  const groups = numberedGroups(doc, edits);
+  for (const [sentence, ops] of bySentence) {
+    const scope = number + ":" + (sentence ?? 0) + ":";
+    const row = availableRow(sentenceIn(doc, sentence));
+    for (const op of ops) {
+      const key = scope + op.span?.[0];
+      switch (op.op) {
+        case "skip": case "unskip": case "exclude": save(scope + "scope", op); break;
+        case "replace_units": save(scope + "line", op); break;
+        case "review_comment": save(scope + "review-comment", op); break;
+        case "replace_range": case "mark_group":
+          save(key + (op.provisional_b ? ":provisional-b" : op.group || op.learned_boundary ? ":repeated" : ":review-range"), op);
+          break;
+        case "split_reading": case "split_dictionary_candidate": case "keep_kana_boundary":
+          save(key + ":split", op);
+          break;
+        case "join_dictionary_boundaries":
+          for (const cut of op.cuts) save(scope + cut + ":dictionary-join", {...op, cuts: [cut]});
+          break;
+        case "resolve_boundary":
+          if (op.join && !session.boundaryJoins.includes(op.rule)) session.boundaryJoins.push(op.rule);
+          break;
+        case "reading": case "clear": case "mark_kana": case "mark_number": case "mark_symbol": {
+          const layout = returnedLayout(doc, row, op.span, ops, groups);
+          const id = op.op.startsWith("mark_") ? reviewMarkKey(number, sentence, op.span[0], op.op, layout)
+            : key + (layout ? ":" + JSON.stringify(layout) : "");
+          save(id, layout ? {...op, layout} : op);
+          break;
+        }
+        default: session.unapplied.push(op);
+      }
+    }
+  }
+  session.edits = [...edits];
+  if (state === "bulk") {
+    const votes = dictionaryVotes(votingDocuments([doc], edits));
+    const review = original.dictionary_review;
+    session.dictionaryDecisions = freezeDictionaryVotes(votes, session.docs);
+    session.dictionaryDisabled = review?.disabled ?? [];
+    for (const [key, decision] of Object.entries(session.dictionaryDecisions)) {
+      decision.enabled = Boolean(review?.enabled && Object.hasOwn(review.enabled, key) &&
+        (sameProposal(review.enabled[key], decision.proposal) || !review.enabled[key] && !decision.proposal));
+    }
+  }
+  return session;
+}
+
 export function prepareSubmission(session, selected, edits, candidateKeys = new Set(), votes = new Map()) {
   const commenting = new Set(edits.filter(op => op.op === "review_comment").map(op => op.doc + ":" + op.sentence));
   const pending = edits.filter(op => selected.has(op.doc) &&
@@ -712,6 +814,7 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
   const payload = {
     format: "ja-yomi-review-issue-v1",
     submission: crypto.randomUUID(),
+    ...(session.returnOf ? {return_of: session.returnOf} : {}),
     revisions,
     operations: operations.map(operation => {
       if (operation.op === "mark_group") {

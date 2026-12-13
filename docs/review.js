@@ -6,7 +6,7 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=detail-reading-history";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=return-editor";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -351,7 +351,7 @@ function renderWorkControls() {
   const searchScope = showSearch && !activeSession ? searchPageEntries() : [];
   const busy = reader.getAttribute("aria-busy") === "true";
   $("review-phase").textContent = activeSession
-    ? "作業中 · 文書 " + selectionDescription(activeSession.docs)
+    ? "作業中 · " + submissionScope(activeSession)
     : showSearch ? "検索プレビュー"
     : "プレビュー" + (eligible.length ? " · 作業対象 " + eligible.length + " 件" : "");
   reader.classList.toggle("working", Boolean(activeSession));
@@ -367,7 +367,23 @@ function renderWorkControls() {
   $("pause-work").hidden = $("discard-work").hidden = $("submit").hidden =
     $("bottom-work-controls").hidden = !activeSession;
   for (const id of ["query", "submit-search", "reset-search"]) $(id).disabled = Boolean(activeSession);
-  $("submit").disabled = $("submit-bottom").disabled = issuePreparing || !reviewLoaded || !canEdit() ||
+  const returned = activeSession?.returnOf;
+  const resolved = returned && !pendingReturn(activeSession, index);
+  const status = $("return-status");
+  status.hidden = !returned;
+  if (returned) {
+    const {unapplied, returnReason, restoredCount} = activeSession;
+    status.replaceChildren(element("p", resolved ? "この差し戻しはすでに処理されています。" :
+      returnReason + (restoredCount ? " 前回の編集を" + restoredCount + "件復元しました。" : "")));
+    if (!resolved && unapplied.length) {
+      status.append(element("strong", "以下の編集は復元できませんでした。必要な変更を入力し直してください。", "warning"));
+      for (const op of unapplied) {
+        const row = renderedDocuments.get(op.doc)?.sentences.find(item => item.number === op.sentence);
+        status.append(element("p", (op.sentence ? "文 " + op.sentence : "文書全体") + " · " + returnProposal(op, row)));
+      }
+    }
+  }
+  $("submit").disabled = $("submit-bottom").disabled = issuePreparing || !reviewLoaded || !canEdit() || resolved ||
     !activeSession.docs.length || (mode === "completed" && !edits.size);
   const warning = (activeSession ?? currentPreparedIssue())?.replayWarning;
   $("replay-notice").hidden = !warning;
@@ -447,12 +463,7 @@ function currentHistoryActions(actions) {
 
 function staleIssue(session) {
   const actions = session.payload?.dictionary_actions;
-  if (session.payload?.return_of) {
-    const pending = index.submission_receipts?.[session.payload.return_of]?.returned ?? [];
-    const allowed = new Set(pending.filter(item => !item.child).map(item => item.doc));
-    if ([...session.docs.map(doc => doc.number), ...(session.payload.drop_returned ?? [])]
-      .some(number => !allowed.has(number))) return true;
-  }
+  if (!pendingReturn(session, index)) return true;
   return actions ? currentHistoryActions(actions).length !== actions.length : staleDocuments(session, index).length > 0;
 }
 
@@ -992,11 +1003,6 @@ function readingChoiceKeys(doc, sentence, unit) {
   const base = doc.number + ":" + sentence.number + ":" + unit.start;
   const key = base + (unit.layout ? ":" + JSON.stringify(unit.layout) : "");
   return [key, unit.layout?.choice === null ? base : key];
-}
-
-function reviewMarkKey(doc, sentence, start, action, layout) {
-  return doc + ":" + sentence + ":" + start + ":" + action.slice(5) + "-review" +
-    (layout ? ":" + JSON.stringify(layout) : "");
 }
 
 // Keep the readings and detail marks for each provisional partition.
@@ -2907,6 +2913,24 @@ const returnedReasons = {
 const issuePage = (number, base = index.issue_url) => new URL(String(number), base).href;
 let returnViewVersion = 0;
 
+function returnReason(item) {
+  const match = item.reason.match(/sentence (\d+):/);
+  const reason = returnedReasons[item.reason.split(": ").at(-1)] ?? item.reason;
+  return (match ? "文 " + match[1] + " · " : "") + reason;
+}
+
+function returnEditorButton(submission, receipt, item) {
+  const number = item.doc;
+  const node = button("文書 " + displayNumber(number) + " を編集", () =>
+    navigateSelection(() => openReturn(submission, receipt, undefined, number)), returnReason(item));
+  node.className = "primary";
+  const entry = index.documents.find(doc => doc.number === number);
+  const held = submissionReservation(sessions, index, number);
+  node.disabled = !sessionStore?.writable || !entry || entry.state === "excluded" || Boolean(held);
+  if (held) node.title = held.id === activeSession?.id ? "編集中です。" : "保存した作業を確認してください。";
+  return node;
+}
+
 function renderReturnedIssues() {
   const items = Object.entries(index.submission_receipts ?? {}).filter(([, receipt]) =>
     receipt.status === "returned" && receipt.returned?.some(item => !item.child));
@@ -2921,7 +2945,8 @@ function renderReturnedIssues() {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       row.append(element("span", "取り込み済み " + receipt.applied.length + "文書 · 差し戻し " + reviewable.length + "文書"),
-        link, button("差し戻しを確認", () => openReturn(submission, receipt)));
+        ...reviewable.map(item => returnEditorButton(submission, receipt, item)),
+        button("差し戻しを確認", () => openReturn(submission, receipt)), link);
       rows.push(row);
     }
     for (const {session, documents} of waiting) {
@@ -2952,7 +2977,7 @@ function returnProposal(op, row) {
 }
 
 async function openReturn(submission, receipt, draft = sessions.find(session =>
-  session.phase === "prepared" && session.payload?.return_of === submission)) {
+  session.phase === "prepared" && !session.reviewDraft && session.payload?.return_of === submission), editNumber) {
   const version = ++returnViewVersion;
   const panel = $("returned-review");
   panel.dataset.submission = submission;
@@ -2963,7 +2988,7 @@ async function openReturn(submission, receipt, draft = sessions.find(session =>
     const response = await fetch("https://api.github.com/repos" + githubPath, {cache: "no-store"});
     if (!response.ok) throw new Error("GitHubからイシューを読み込めませんでした。");
     const {body} = await response.json();
-    if (version === returnViewVersion) await showReturn(submission, receipt, body, version, draft);
+    if (version === returnViewVersion) await showReturn(submission, receipt, body, version, draft, editNumber);
   } catch (error) {
     if (version !== returnViewVersion) return;
     const pasted = element("textarea");
@@ -2976,13 +3001,13 @@ async function openReturn(submission, receipt, draft = sessions.find(session =>
     const status = element("p", error.message);
     panel.replaceChildren(status, link, element("p", "イシュー本文をコピーして貼り付けてください。"), pasted,
       button("読み込む", async () => {
-        try { await showReturn(submission, receipt, pasted.value, version, draft); }
+        try { await showReturn(submission, receipt, pasted.value, version, draft, editNumber); }
         catch (error) { status.textContent = error.message; }
       }));
   }
 }
 
-async function showReturn(submission, receipt, body, version, draft) {
+async function showReturn(submission, receipt, body, version, draft, editNumber) {
   const checksum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
   if (Array.from(checksum, value => value.toString(16).padStart(2, "0")).join("") !== receipt.body_digest) {
     throw new Error("元のイシュー本文が取り込み時と一致しません。");
@@ -2990,11 +3015,34 @@ async function showReturn(submission, receipt, body, version, draft) {
   const original = JSON.parse(body.match(/^\s*```json\s+([\s\S]*?)\s*```\s*$/)?.[1] ?? "null");
   if (original?.submission !== submission) throw new Error("提出IDが一致しません。");
   const latest = await fetchIndex();
+  if (version !== returnViewVersion) return;
   const current = latest.submission_receipts?.[submission];
   if (JSON.stringify(current) !== JSON.stringify(receipt)) throw new Error("差し戻しが更新されました。一覧から開き直してください。");
-  index = latest;
+  if (!activeSession) index = latest;
   renderReturnedIssues();
   const {reviewable: pending} = returnedReviewState(submission, receipt, sessions);
+  if (editNumber !== undefined) {
+    const panel = $("returned-review");
+    const item = pending.find(entry => entry.doc === editNumber);
+    const doc = item && await loadDoc(editNumber);
+    if (version !== returnViewVersion) return;
+    if (!doc || !sessionStore.writable || activeSession || reserved(editNumber) ||
+        doc.revision !== index.documents.find(entry => entry.number === editNumber)?.revision) {
+      panel.textContent = "この文書は現在編集できません。保存した作業と最新の差し戻しを確認してください。";
+      return;
+    }
+    const session = returnedSession(original, item, doc);
+    session.returnReason = returnReason(item);
+    session.restoredCount = session.edits.length + session.boundaryJoins.length;
+    if (!writeSessions([...sessions, session])) return;
+    panel.hidden = true;
+    clearPreparedIssue();
+    setHistoryOpen(false);
+    if (doc.state !== "detail") showAllDocuments.add(editNumber);
+    await showActiveWork();
+    if (activeSession?.id === session.id) $("document-work-controls").scrollIntoView({block: "start"});
+    return;
+  }
   const snapshots = await Promise.all(pending.map(async item => {
     const entry = latest.documents.find(doc => doc.number === item.doc);
     const doc = entry && entry.state !== "excluded" ? await loadDoc(item.doc) : null;
@@ -3008,9 +3056,8 @@ async function showReturn(submission, receipt, body, version, draft) {
     const restore = saved && (saved.action === "drop" || saved.revision === doc?.revision) ? saved : undefined;
     const group = element("fieldset");
     group.append(element("legend", "文書 " + displayNumber(item.doc)));
-    const match = item.reason.match(/sentence (\d+):/);
-    const reason = returnedReasons[item.reason.split(": ").at(-1)] ?? item.reason;
-    group.append(element("p", (match ? "文 " + match[1] + " · " : "") + reason));
+    group.append(element("p", returnReason(item)));
+    if (doc) group.append(returnEditorButton(submission, receipt, item));
     const action = element("select");
     for (const [value, text] of [["", "処理を選ぶ"], ["apply", "修正して再提出"], ["drop", "最新版を維持して解決"]]) {
       const option = element("option", text);
@@ -3198,7 +3245,10 @@ async function refreshSubmissions() {
         ...Object.fromEntries(dictionaryFields.map(key => [key, latest[key]]))};
       const reconciled = applySubmissionReceipts(latest.submission_receipts);
       if (reconciled) renderSavedSessions();
-      if (receiptsChanged) renderReturnedIssues();
+      if (receiptsChanged) {
+        renderReturnedIssues();
+        if (activeSession?.returnOf) renderWorkControls();
+      }
       if (dictionaryChanged || reconciled) {
         if (historyOpen) renderDictionaryHistory();
         else renderDictionaryHistoryTab();
@@ -3300,6 +3350,7 @@ async function prepareIssue(event) {
       return;
     }
     index = latest;
+    if (!pendingReturn(session, index)) throw new Error("この差し戻しはすでに処理されています。");
     if (!canEdit()) {
       await draw();
       if (!canEdit() || activeSession?.id !== session.id || !activeSession.docs.length ||
@@ -3411,6 +3462,8 @@ async function prepareIssue(event) {
     });
     const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
     await checkRequiredRuby(submission.payload);
+    if (session.unapplied?.length && !confirm("前回の編集で復元できなかったものが" + session.unapplied.length +
+        "件あります。現在の編集内容で再提出しますか？")) return;
     const reviewDraft = {...activeSession, position: readingPosition(), edits: [...edits], editors: [...editors]};
     const prepared = {...session, id: crypto.randomUUID(), phase: "prepared", ...submission,
                       docs: session.docs.filter(doc => Object.hasOwn(submission.payload.revisions, doc.number)),
@@ -3510,7 +3563,7 @@ function currentPreparedIssue() {
 }
 
 function submissionScope(session) {
-  const parent = session.payload?.return_of;
+  const parent = session.returnOf ?? session.payload?.return_of;
   if (parent) {
     const issue = index.submission_receipts?.[parent]?.issue;
     const docs = returnedScope(session).map(number => ({number}));
@@ -3531,7 +3584,7 @@ function showSubmissionResult() {
 async function returnToEditing() {
   const session = currentPreparedIssue();
   if (!session) return;
-  if (session.payload.return_of) {
+  if (session.payload.return_of && !session.reviewDraft) {
     try {
       index = await fetchIndex();
       const parent = session.payload.return_of;

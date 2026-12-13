@@ -6,7 +6,7 @@
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
   <link rel="stylesheet" href="style.css?v=group-range">
-  <script type="module" src="review.js?v=detail-reading-history"></script>
+  <script type="module" src="review.js?v=return-editor"></script>
 </head>
 <body>
   <header class="masthead">
@@ -94,6 +94,7 @@
     <div id="document-work-controls" class="submission toolbar">
       <div>
         <p id="review-phase"></p>
+        <div id="return-status" role="status" hidden></div>
         <p id="status" role="status">文書一覧を読み込み中です。</p>
         <p id="replay-notice" role="status" hidden></p>
         <div id="revision-notice" role="status" hidden>
