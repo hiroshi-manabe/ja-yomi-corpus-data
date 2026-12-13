@@ -489,7 +489,7 @@ export function learnedBoundaryGroup(doc, row, choice, edits) {
   if (units[0]?.start !== choice.span[0] || units.at(-1)?.end !== choice.span[1]) return null;
   const key = doc.number + ":" + row.number + ":" + choice.span[0] + ":repeated";
   const member = {sentence: row.number, span: choice.span, key, units, edit: edits.get(key)};
-  const group = {learned: true, surface: units.map(unit => unit.surface).join(""), defaultUnits: units,
+  const group = {learned: true, contextual: choice.contextual, surface: units.map(unit => unit.surface).join(""), defaultUnits: units,
     members: [member], layouts: [units, ...choice.alternatives], suggestedLayouts: []};
   return {group, member};
 }
@@ -685,6 +685,7 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
     operations: operations.map(operation => {
       if (operation.op === "mark_group") {
         const {doc, sentence, span, group, individual} = operation;
+        if (operation.learned_boundary) return {op: "mark_group", doc, sentence, span, learned_boundary: true};
         return {op: "mark_group", doc, sentence, span, group, individual};
       }
       if (operation.op === "review_comment") return operation;

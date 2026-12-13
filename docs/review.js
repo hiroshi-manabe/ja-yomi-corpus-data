@@ -5,7 +5,7 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedUnits, toggleRepeatedReview,
-  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=linked-detail";
+  returnedReviewState, returnedScope, submissionReservation} from "./review-sessions.js?v=numeric-boundaries";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -2146,7 +2146,8 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   const candidateSplit = member.candidateSplit;
   const individual = Boolean(member.edit?.individual || candidateSplit);
   const count = linkedMembers(group).length;
-  const scope = group.learned ? "過去の区切りを適用" : individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
+  const scope = group.contextual ? "この箇所だけ変更" : group.learned ? "過去の区切りを適用" :
+    individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
   const choices = [...group.layouts, ...group.suggestedLayouts.map(item => item.parts)];
   const layouts = new Map(choices.map(layout => [groupLayouts(layout), layout]));
   const currentCuts = splitOffsets(units);
@@ -2157,7 +2158,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     box.classList.add("reading-review");
   }
   const baseline = group.defaultUnits ?? member.units;
-  box.classList.toggle("stage-change", group.layouts.length > 1 ||
+  box.classList.toggle("stage-change", (!group.contextual && group.layouts.length > 1) ||
     Boolean(member.edit && printUnits(units) !== printUnits(baseline)));
 
   function save(parts, focus, separate = individual) {
@@ -2223,7 +2224,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     (!member.edit || candidateSplit) &&
     [...whole.surface].length > 1 && !readingSplits(whole, doc.state).some(option => option.required);
   const marked = member.edit?.op === "mark_group";
-  const canMark = editing && !group.provisional && !group.learned;
+  const canMark = editing && !group.provisional && (!group.learned || group.contextual);
   const reviewKey = member.key + ":detail";
   const reviewLabel = group.surface + "全体を詳細処理に送る · " + scope;
   function toggleReview() {
@@ -2425,8 +2426,10 @@ function renderDocument(doc) {
   const documentSkipped = documentAction === "skip" || (doc.skipped && documentAction !== "unskip");
   const linked = documentSkipped ? new Map() : numberedGroups(doc, edits);
   if (doc.state === "bulk" && !documentSkipped) {
-    for (const row of doc.sentences) {
-      if (row.status !== "draft" || edits.get(doc.number + ":" + row.number + ":scope")?.op === "skip") continue;
+    for (const original of doc.sentences) {
+      const action = edits.get(doc.number + ":" + original.number + ":scope")?.op;
+      const row = action === "unskip" ? restoredSentence(original) : original;
+      if (row.status !== "draft" || action === "skip") continue;
       for (const choice of row.learned_boundaries ?? []) {
         const item = learnedBoundaryGroup(doc, row, choice, edits);
         if (item && !item.member.units.some(unit => unit.provisional_b)) linked.set(row.number + ":" + choice.span[0], item);
@@ -2479,7 +2482,7 @@ function renderDocument(doc) {
     let dictionary = showDictionary();
     const repeatedPoint = sentence.units?.some(unit => {
       const item = linked.get(sentence.number + ":" + unit.start);
-      return item && (item.member.edit || item.group.layouts.length > 1);
+      return item && (item.member.edit || (!item.group.contextual && item.group.layouts.length > 1));
     });
     const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence)
       .some(([, op]) => isReviewRangeEdit(op.op) || op.op === "split_dictionary_candidate");
