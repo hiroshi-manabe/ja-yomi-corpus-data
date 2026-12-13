@@ -233,8 +233,7 @@ function unitsForDisplay(doc, sentence) {
   });
 }
 
-function loadDoc(number) {
-  const revision = index.documents.find(doc => doc.number === number)?.revision;
+function loadDoc(number, revision = index.documents.find(doc => doc.number === number)?.revision) {
   const key = number + ":" + revision;
   if (!documents.has(key)) {
     const request = fetch("documents/" + number + ".json?rev=" + encodeURIComponent(revision)).then(response => {
@@ -3045,7 +3044,7 @@ async function showReturn(submission, receipt, body, version, draft, editNumber)
   }
   const snapshots = await Promise.all(pending.map(async item => {
     const entry = latest.documents.find(doc => doc.number === item.doc);
-    const doc = entry && entry.state !== "excluded" ? await loadDoc(item.doc) : null;
+    const doc = entry && entry.state !== "excluded" ? await loadDoc(item.doc, entry.revision) : null;
     return {item, doc, operations: original.operations.map((op, i) => ({op, i})).filter(({op}) => op.doc === item.doc)};
   }));
   if (version !== returnViewVersion) return;
@@ -3358,7 +3357,7 @@ async function prepareIssue(event) {
       session = activeSession;
     }
     const chosen = new Set(session.docs.map(doc => doc.number));
-    const submitted = session.mode === "in-progress" ? await Promise.all([...chosen].map(loadDoc)) : [];
+    const submitted = session.mode === "in-progress" ? await Promise.all([...chosen].map(number => loadDoc(number))) : [];
     if (!canEdit() || activeSession?.id !== session.id) return;
     for (const doc of submitted) {
       const scopeOp = edits.get(doc.number + ":0:scope")?.op;

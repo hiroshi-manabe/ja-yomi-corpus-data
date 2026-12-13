@@ -287,6 +287,11 @@ a { color: var(--accent); }
 .detail-editors { min-width: 0; border: 0; padding: 0; margin: .35rem 0; }
 .detail-editors:disabled { opacity: .48; }
 
+#returned-issues h2 { margin: 0 0 8px; font-size: 1.05rem; }
+#returned-list { display: grid; gap: 6px; padding: 0; margin: 0; }
+#returned-list .toolbar { justify-content: flex-start; }
+#return-status { overflow-wrap: anywhere; }
+#return-status .warning { color: #853318; }
 #returned-review fieldset { margin-block: 1rem; min-width: 0; }
 #returned-list .returned-awaiting { color: var(--muted); font-size: .9rem; padding-block: .2rem; }
 .returned-awaiting a { color: inherit; }
