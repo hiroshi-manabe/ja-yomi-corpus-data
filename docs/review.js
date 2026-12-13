@@ -1130,7 +1130,9 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
   }
   if (unit.review.length) box.classList.add("reading-review");
   if (unit.review.includes("human_rendaku_conflict")) {
-    box.title = [box.title, "同じ区切り・表記で確認済みの連濁の判断が分かれています。"]
+    const message = unit.kanji_counter_review_key ? "漢数字の語尾と助数詞の読みについて、過去の判断が分かれています。" :
+      "同じ区切り・表記で確認済みの連濁の判断が分かれています。";
+    box.title = [box.title, message]
       .filter(Boolean).join(" · ");
   }
   const missingReading = missingRequiredRuby(unit);
