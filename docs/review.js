@@ -2145,6 +2145,11 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   const splitKey = doc.number + ":" + sentence.number + ":" + member.span[0] + ":split";
   const candidateSplit = member.candidateSplit;
   const individual = Boolean(member.edit?.individual || candidateSplit);
+  const content = group.learned ? box : element("span", undefined, "repeated-group-range");
+  if (!group.learned) {
+    content.classList.toggle("detached", individual);
+    box.append(content);
+  }
   const count = linkedMembers(group).length;
   const scope = group.contextual ? "この箇所だけ変更" : group.learned ? "過去の区切りを適用" :
     individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
@@ -2240,8 +2245,8 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     range.append(renderSourceText(group.surface, start, sentence));
     range.title = group.surface + "の詳細処理を取り消す · " + scope;
     if (canMark) bindMarkButton(range, reviewKey, true, range.title, toggleReview);
-    box.append(range);
-  } else if (candidateSplit) box.append(renderCandidateSplit(doc, sentence, whole, editing, footnotes));
+    content.append(range);
+  } else if (candidateSplit) content.append(renderCandidateSplit(doc, sentence, whole, editing, footnotes));
   let offset = 0;
   for (const [i, part] of marked || candidateSplit ? [] : units.entries()) {
     const start = member.span[0] + offset;
@@ -2266,10 +2271,10 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       // A linked choice must be valid at every occurrence.
       if (!currentCuts.length) unit.choices = source.choices.filter(choice => peers.every(peer =>
         peer.units[0].choices.some(option => option.reading === choice.reading)));
-      box.append(renderUnit(doc, sentence, unit, editing, footnotes, markers,
+      content.append(renderUnit(doc, sentence, unit, editing, footnotes, markers,
         indexAt => readingChoice(doc, sentence, unit, indexAt, peers)));
       offset = end - member.span[0];
-      if (currentCuts.includes(offset)) box.append(marker(offset));
+      if (currentCuts.includes(offset)) content.append(marker(offset));
       continue;
     }
     const cycle = orderedReadingChoices({...unit, reading: candidates.preferred});
@@ -2293,9 +2298,9 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       }
       return node;
     }
-    box.append(free ? renderCandidateSplit(doc, sentence, whole, editing, footnotes, render) : render(markers));
+    content.append(free ? renderCandidateSplit(doc, sentence, whole, editing, footnotes, render) : render(markers));
     offset = end - member.span[0];
-    if (currentCuts.includes(offset)) box.append(marker(offset));
+    if (currentCuts.includes(offset)) content.append(marker(offset));
   }
   if (!marked && !free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
     const cuts = splitOffsets(layout);

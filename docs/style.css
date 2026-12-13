@@ -317,6 +317,20 @@ a { color: var(--accent); }
   padding: .35em .55em; font: 650 .85rem/1.5 var(--gothic);
 }
 
+/* Keep the span visible below the separate review marks on individual units. */
+.repeated-group-range {
+  --range-ink: #85a69b;
+  --tick: linear-gradient(var(--range-ink), var(--range-ink));
+  padding-block-end: .18em;
+  border-block-end: 1px solid var(--range-ink);
+  background: var(--tick) left bottom / 1px .14em no-repeat,
+              var(--tick) right bottom / 1px .14em no-repeat;
+}
+.repeated-group-range.detached { border-block-end-style: dashed; }
+.repeated-expression:has(> .repeated-group-marker:is(:hover, :focus-visible)) > .repeated-group-range {
+  --range-ink: var(--accent);
+}
+
 .repeated-group-marker,
 button.repeated-group-marker[aria-pressed] {
   font: .65em/1 var(--gothic);
