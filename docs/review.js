@@ -2238,6 +2238,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     draw(focus);
   }
   function changeLayout(layout, focus) {
+    if (group.contextual) return save(layout, focus);
     const readings = units.map(unit => unit.reading ?? "").join("");
     const key = groupLayouts(layout);
     const exact = [...choices, layout].find(variant => groupLayouts(variant) === key &&
