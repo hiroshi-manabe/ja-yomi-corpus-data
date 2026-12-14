@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="日本語の読み付きコーパスを読み、修正を提案できます。">
   <title>日本語読みコーパス</title>
-  <link rel="stylesheet" href="style.css?v=return-editor">
-  <script type="module" src="review.js?v=word-salad-skip"></script>
+  <link rel="stylesheet" href="style.css?v=skip-archive">
+  <script type="module" src="review.js?v=skip-archive"></script>
 </head>
 <body>
   <header class="masthead">
@@ -15,6 +15,7 @@
       <nav aria-label="表示モード">
         <button id="in-progress" aria-pressed="true">処理中</button>
         <button id="completed" aria-pressed="false">処理済み</button>
+        <button id="archive" aria-pressed="false">スキップ・除外 <span id="archive-count"></span></button>
         <button id="dictionary-history-tab" aria-pressed="false">辞書登録履歴 <span id="dictionary-history-badge" class="dictionary-history-alert" hidden></span></button>
       </nav>
     </div>

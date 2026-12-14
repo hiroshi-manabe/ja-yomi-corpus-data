@@ -66,6 +66,8 @@ input[type=range], input[type=checkbox] { accent-color: var(--accent); }
   text-align: center; font-variant-numeric: tabular-nums;
 }
 .numbers button.excluded-number { border-style: dashed; color: var(--exclusion-ink); border-color: var(--exclusion-line); }
+.numbers button.skipped-number { color: var(--muted); background: var(--paper); }
+.numbers button.excluded-number { background: var(--exclusion-sheet); }
 .numbers button.excluded-number[aria-pressed=true] { background: var(--exclusion-sheet); border-color: var(--exclusion-ink); }
 .numbers button.reserved-number { border-bottom: 3px dotted var(--focus); }
 .submission { padding: 8px 1px; color: var(--muted); }
