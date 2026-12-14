@@ -284,16 +284,34 @@ function replaceSession(session) {
   return writeSessions(sessions.map(item => item.id === session.id ? session : item));
 }
 
-function readingPosition() {
-  const rect = reader.getBoundingClientRect();
-  const top = Math.max(0, Math.min(innerHeight - 1, rect.top));
-  const x = rect.left + rect.width / 2;
-  const target = document.elementFromPoint(x, top + 1);
-  const bar = target?.closest(".document > header");
-  const below = bar && document.elementFromPoint(x, bar.getBoundingClientRect().bottom + 1);
-  const node = (below && below.closest(".document") === bar.parentElement ? below : target)
-    ?.closest(".sentence, .document");
-  return {anchor: node?.id, offset: node?.getBoundingClientRect().top, y: scrollY};
+const visibilityControls = ["changed", "hide-skipped", "hide-excluded"];
+function expandedFor(session) {
+  return session.search ? showFullSearchDocuments : session.mode === "in-progress" && session.queue === "detail"
+    ? showFullDetailDocuments : showAllDocuments;
+}
+
+function readingPosition(session = activeSession) {
+  const position = {y: scrollY};
+  if (!session) return position;
+  position.filters = Object.fromEntries(visibilityControls.map(id => [id, $(id).checked]));
+  position.expanded = session.docs.map(doc => doc.number).filter(n => expandedFor(session).has(n));
+  const section = [...reader.children].find(node => node.getBoundingClientRect().bottom > 0);
+  if (!section || section.getBoundingClientRect().top >= innerHeight) return position;
+  const bottom = section.querySelector("header").getBoundingClientRect().bottom;
+  const node = [...section.querySelectorAll(".sentence")].find(row =>
+    row.getClientRects().length && row.getBoundingClientRect().bottom > bottom) ?? section;
+  return {...position, document: section.id, anchor: node.id, offset: node.getBoundingClientRect().top};
+}
+
+function restoreReadingPosition(position) {
+  let node = position.anchor && $(position.anchor);
+  const section = position.document && $(position.document);
+  if (!node?.getClientRects().length && section) {
+    const distance = row => Math.abs(Number(row.id.slice(9)) - Number(position.anchor.slice(9)));
+    node = [...section.querySelectorAll(".sentence")].filter(row => row.getClientRects().length)
+      .sort((a, b) => distance(a) - distance(b))[0] ?? section;
+  }
+  scrollTo(0, node?.getClientRects().length ? scrollY + node.getBoundingClientRect().top - position.offset : position.y);
 }
 
 function rememberWork(position = activeSession?.position) {
@@ -2484,6 +2502,7 @@ function renderDocument(doc) {
     else expanded.delete(doc.number);
     applyView(nextShowAll);
     view.textContent = viewLabel(nextShowAll);
+    if (activeSession) rememberWork(readingPosition());
     if (anchor?.getClientRects().length) {
       window.scrollBy(0, anchor.getBoundingClientRect().top - offset);
     } else if (bar.top <= 1 && section.getBoundingClientRect().bottom <= bar.height) {
@@ -2495,6 +2514,7 @@ function renderDocument(doc) {
   if (hits) section.classList.add("search-result");
   applyView(showingAll);
   heading.append(title, view);
+  if (activeSession) heading.append(button("中断", () => $("pause-work").click(), "作業をここで中断"));
   if (mode === "archive") {
     title.append(" · スキップ");
     view.hidden = true;
@@ -2866,9 +2886,9 @@ async function beginWork(entries, {search, focusSentence, returnPreview} = {}) {
   if (entries.some(doc => reserved(doc.number))) return;
   const docs = entries.map(({number, revision}) => ({number, revision}));
   if (!docs.length) return;
-  const session = {id: crypto.randomUUID(), phase: "active", mode, queue, docs, edits: [], editors: [],
-                   position: readingPosition()};
+  const session = {id: crypto.randomUUID(), phase: "active", mode, queue, docs, edits: [], editors: []};
   if (search) session.search = search;
+  session.position = readingPosition(session);
   if (returnPreview) session.returnPreview = returnPreview;
   if (mode === "in-progress" && queue !== "detail") session.dictionaryDecisions = freezeDictionaryVotes(selectedDictionaryVotes, docs);
   if (!writeSessions([...sessions, session])) return;
@@ -2916,16 +2936,20 @@ async function showActiveWork() {
   updateMode(activeSession.mode, activeSession.queue);
   if (activeSession.search) $("query").value = activeSession.search.query;
   const position = activeSession.position;
+  if (position?.filters) {
+    for (const id of visibilityControls) $(id).checked = position.filters[id];
+    settings();
+    const expanded = expandedFor(activeSession);
+    for (const {number} of activeSession.docs) expanded.delete(number);
+    for (const number of position.expanded) expanded.add(number);
+  }
   const id = activeSession.id;
   selected.clear();
   for (const doc of activeSession.docs) selected.add(doc.number);
   storedEdits(activeSession);
   notice();
   await draw();
-  if (position && activeSession?.id === id) {
-    const node = position.anchor && $(position.anchor);
-    scrollTo(0, node?.getClientRects().length ? scrollY + node.getBoundingClientRect().top - position.offset : position.y);
-  }
+  if (position && activeSession?.id === id && reviewLoaded) restoreReadingPosition(position);
 }
 
 const returnedLabels = {
@@ -3783,6 +3807,7 @@ function configure() {
     }
     node.addEventListener("input", () => {
       settings();
+      if (activeSession && visibilityControls.includes(id)) rememberWork(readingPosition());
       if (id === "hide-excluded") draw();
     });
   }
@@ -3925,7 +3950,10 @@ function configure() {
     refreshSubmissions();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) issueTabLeft();
+    if (document.hidden) {
+      if (activeSession && reviewLoaded && !historyOpen) rememberWork(readingPosition());
+      issueTabLeft();
+    }
     else {
       issueTabReturned();
       refreshSubmissions();
