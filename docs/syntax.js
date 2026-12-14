@@ -1,7 +1,8 @@
 const kana = /^[ァ-ヺー]+$/u;
 const anchor = /[ァ-ヺー]/gu;
-const bearing = /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏㎜㎡℃℉№]/u;
-const compatibilitySymbol = /([㎜㎡℃℉№])/u;
+// Keep each glyph as one ruby base even when NFKC expands it (e.g. ㍿).
+const compatibilitySymbol = /([㎜㎡℃℉№㈱㈲㈳㈶㈿㈻㈹㊑㊒㊓㊖㍿㋿㍻㍼㍽㍾㎝㎞㎥㏄ℓ〼])/u;
+const bearing = text => /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏]/u.test(text) || compatibilitySymbol.test(text);
 
 export const katakana = value => value.normalize("NFKC").replace(/[ぁ-ゖ]/gu,
   character => String.fromCodePoint(character.codePointAt(0) + 0x60));
@@ -61,7 +62,7 @@ const optionalReading = /^(?:[wｗ]+|(?:[〇○◯零一二三四五六七八九
 export const allowsNoReading = surface => optionalReading.test(surface);
 
 export const requiresReading = surface => surface !== "〇" && !allowsNoReading(surface) &&
-  (bearing.test(surface) || /[0-9０-９]/u.test(surface) && /\p{L}/u.test(surface));
+  (bearing(surface) || /[0-9０-９]/u.test(surface) && /\p{L}/u.test(surface));
 
 export function validReading(unit) {
   if (allowsNoReading(unit.surface)) return !unit.reading || kana.test(unit.reading);
@@ -81,7 +82,7 @@ export function validReading(unit) {
     let ok;
     if (kana.test(next)) {
       ok = j < unit.reading.length && anchorsMatch(next, unit.reading[j]) && match(i + 1, j + 1);
-    } else if (bearing.test(next)) {
+    } else if (bearing(next)) {
       ok = false;
       for (let end = j + 1; !ok && end <= unit.reading.length; end++) ok = match(i + 1, end);
     } else if (requiresReading(unit.surface) && /[0-9]/u.test(next)) {
@@ -93,7 +94,7 @@ export function validReading(unit) {
     memo.set(key, ok);
     return ok;
   }
-  if (!bearing.test(written) && ![...written.matchAll(anchor)].length) return false;
+  if (!bearing(written) && ![...written.matchAll(anchor)].length) return false;
   return match(0, 0);
 }
 

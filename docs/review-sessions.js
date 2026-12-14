@@ -1,4 +1,4 @@
-import {allocateRangeReadings, requiresReading} from "./syntax.js?v=detail-reading-history";
+import {allocateRangeReadings, requiresReading} from "./syntax.js?v=compatibility-ruby";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
@@ -136,9 +136,9 @@ export function firstMissingRuby(doc, operations) {
         for (const key of missing.keys()) if (start <= key && key < end) missing.delete(key);
         for (const part of op.units) {
           const next = start + [...part.surface].length;
-          const existing = base.find(unit => unit.start === start && unit.end === next &&
-            unit.surface === part.surface && unit.reading === part.reading);
-          if (missingRequiredRuby(existing ?? part)) missing.set(start, part);
+          // Preserve contextual targets (e.g. ㊍ in dates) across reading edits.
+          const existing = base.find(unit => unit.start === start && unit.end === next && unit.surface === part.surface);
+          if (missingRequiredRuby({...existing, ...part})) missing.set(start, part);
           start = next;
         }
       }
