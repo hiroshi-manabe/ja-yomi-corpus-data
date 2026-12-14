@@ -2481,6 +2481,9 @@ function renderDocument(doc) {
   if (editing) header.append(scopeActions(doc));
   const documentAction = editing ? edits.get(doc.number + ":0:scope")?.op : undefined;
   const documentSkipped = documentAction === "skip" || (doc.skipped && documentAction !== "unskip");
+  if (documentSkipped && doc.word_salad_reason) {
+    section.append(element("p", "文書スキップ（原文） " + doc.word_salad_reason, "note"));
+  }
   const linked = documentSkipped ? new Map() : numberedGroups(doc, edits);
   if (doc.state === "bulk" && !documentSkipped) {
     for (const original of doc.sentences) {
