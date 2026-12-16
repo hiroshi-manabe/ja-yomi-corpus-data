@@ -6,7 +6,7 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=compatibility-ruby";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=candidate-pos";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -903,7 +903,7 @@ function votedDictionaryBadge(entry, editing) {
   const reading = proposal?.reading ?? entry.reading;
   const addition = entry.reading_addition;
   const text = (addition ? "読み追加" : "辞書候補") + " · " + surface + "（" + hiragana(reading) + "）";
-  const toggle = editing && mode === "in-progress" && vote;
+  const toggle = editing && mode === "in-progress" && vote && proposal;
   const badge = toggle ? button(text, () => {
     if (!canEdit()) return;
     const overrides = {...activeSession.dictionaryOverrides};
@@ -936,13 +936,16 @@ function votedDictionaryBadge(entry, editing) {
   if (surface !== entry.surface || reading !== entry.reading) {
     info.append(element("p", "文中の表記 · " + entry.surface + "（" + hiragana(entry.reading) + "）"));
   }
+  if (!proposal) info.append(element("p", "登録できる品詞・原形を特定できないため、有効にできません。"));
   const reasons = element("ul");
   for (const [number, decisions] of vote?.documents ?? []) {
     const line = element("li");
     line.append(element("strong", "文書 " + displayNumber(number)));
     for (const decision of decisions.values()) {
-      const status = decision.proposal ? decision.proposal.pos.filter(item => item !== "*").join("・") :
-        decision.label ? "品詞要確認（" + decision.label + "）" : "見送り";
+      const form = decision.proposal;
+      const status = form ? (decision.register === false ? "見送り · " : "") +
+        form.pos.filter(item => item !== "*").join("・") + " · 原形 " + form.lemma + "（" + hiragana(form.reading) + "）" :
+        decision.label ? "品詞要確認（" + decision.label + "）" : "見送り（品詞・原形未確定）";
       line.append(element("p", status + " · " + [...decision.reasons].join(" / ")));
     }
     reasons.append(line);

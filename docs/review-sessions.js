@@ -658,7 +658,7 @@ export function dictionaryVotes(docs, include = () => true) {
         if (!votes.has(doc.number)) votes.set(doc.number, new Map());
         const decision = entry.decision;
         const {lemma, reading, pos} = decision.proposal ?? {};
-        const signature = JSON.stringify([lemma, reading, pos]);
+        const signature = JSON.stringify([lemma, reading, pos, decision.register !== false]);
         const decisions = votes.get(doc.number);
         if (!decisions.has(signature)) decisions.set(signature, {...decision, reasons: new Set()});
         decisions.get(signature).reasons.add(decision.reason);
@@ -666,16 +666,19 @@ export function dictionaryVotes(docs, include = () => true) {
     }
   }
   return new Map([...candidates].map(([key, documents]) => {
-    const counts = new Map();
+    const counts = new Map(), fallbacks = new Map();
     for (const decisions of documents.values()) {
       if (decisions.size !== 1) continue;
-      const [signature, {proposal}] = decisions.entries().next().value;
+      const [signature, {proposal, register}] = decisions.entries().next().value;
       if (!proposal) continue;
-      const count = (counts.get(signature)?.count ?? 0) + 1;
-      counts.set(signature, {proposal, count});
+      // Rejections supply a form for manual overrides, never a positive vote.
+      const tally = register === false ? fallbacks : counts;
+      const count = (tally.get(signature)?.count ?? 0) + 1;
+      tally.set(signature, {proposal, count});
     }
     const [best, second] = [...counts.values()].sort((a, b) => b.count - a.count);
-    const proposal = best && best.count !== second?.count ? best.proposal : null;
+    const fallback = [...fallbacks.values()].sort((a, b) => b.count - a.count)[0];
+    const proposal = best && best.count !== second?.count ? best.proposal : best ? null : fallback?.proposal ?? null;
     return [key, {documents, proposal,
                   enabled: Boolean(best && best.count * 2 > documents.size)}];
   }));
