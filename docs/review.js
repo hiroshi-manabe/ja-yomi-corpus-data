@@ -6,7 +6,7 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=linked-cuts";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=crossing-cuts";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -2407,7 +2407,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     offset = end - member.span[0];
     if (currentCuts.includes(offset)) content.append(marker(offset));
   }
-  if (!wholeMarked && !free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
+  if (group.learned && !wholeMarked && !free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
     const cuts = splitOffsets(layout);
     const union = [...new Set([...cuts, ...currentCuts])].sort((a, b) => a - b);
     const distance = union.filter(cut => cuts.includes(cut) !== currentCuts.includes(cut)).length;

@@ -425,7 +425,8 @@ export function repeatedGroup(doc, group, edits) {
     }
   }
   return {surface: group.surface, members, layouts, suggestedLayouts,
-    defaultUnits: nested && consistent ? layouts[0] : null};
+    // Crossing cuts have no common coarsest observed layout. Use document order.
+    defaultUnits: consistent ? (nested ? layouts[0] : members[0].units) : null};
 }
 
 // A provisional word can also have been selected by the repeated-expression
