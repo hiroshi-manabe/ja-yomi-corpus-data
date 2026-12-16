@@ -1630,7 +1630,11 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     return node;
   }
   if (!split) {
-    const markers = options.flatMap(option => splitOffsets(option.parts).map(cut => ({cut, node: marker(option, false, cut)})))
+    const byCut = new Map();
+    for (const option of options) {
+      for (const cut of splitOffsets(option.parts)) if (!byCut.has(cut)) byCut.set(cut, option);
+    }
+    const markers = [...byCut].map(([cut, option]) => ({cut, node: marker(option, false, cut)}))
       .sort((a, b) => a.cut - b.cut);
     return renderUnit(doc, sentence, {...unit, layout: {split: unit.start, choice: null}}, editing, footnotes, markers);
   }
@@ -2577,7 +2581,8 @@ function renderDocument(doc) {
     const editKey = doc.number + ":" + sentence.number + ":line";
     const editingText = rowEditing && editors.has(editKey);
     const replacedText = rowEditing && Boolean(edits.get(editKey)?.units);
-    const splitSuggestions = sentence.units?.some(unit => readingSplits(unit, doc.state).length);
+    const splitSuggestions = sentence.units?.some(unit => readingSplits(unit, doc.state)
+      .some(option => option.kind !== "dictionary_decomposition"));
     const dictionaryJoins = doc.state === "bulk" && sentence.dictionary_joins?.length;
     if (sentence.status === "excluded") {
       const placeholder = sentence.pre_screened
@@ -2599,7 +2604,7 @@ function renderDocument(doc) {
       return item && (item.member.edit || (!item.group.contextual && item.group.layouts.length > 1));
     });
     const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence)
-      .some(([, op]) => isReviewRangeEdit(op.op) || op.op === "split_dictionary_candidate");
+      .some(([, op]) => isReviewRangeEdit(op.op) || ["split_dictionary_candidate", "split_reading"].includes(op.op));
     const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
       editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
