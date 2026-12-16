@@ -115,7 +115,35 @@ function hiraganaLookalike(char) {
   return wrapper;
 }
 
-function groupText(text, originalOffset, {highlightedSpaces, hiraganaLookalikes}) {
+function nameSearchMark(verified, start, end) {
+  const mark = element("span", undefined, "name-search-range");
+  mark.classList.toggle("unverified", !verified);
+  mark.classList.toggle("range-start", start);
+  mark.classList.toggle("range-end", end);
+  mark.title = verified ? "人名検索で読みを確認" : "人名検索で読みを確認できませんでした";
+  return mark;
+}
+
+function groupText(text, start, sentence) {
+  const spans = sentence.nameRanges;
+  if (!spans?.length || !text) return sourceCharacters(text, start, sentence);
+  const chars = [...text], end = start + chars.length;
+  const fragment = document.createDocumentFragment();
+  const slice = (a, b) => sourceCharacters(chars.slice(a - start, b - start).join(""), a, sentence);
+  let cursor = start;
+  for (const [left, right, verified] of spans) {
+    const a = Math.max(left, start), b = Math.min(right, end);
+    if (a >= b) continue;
+    const mark = nameSearchMark(verified, a === left, b === right);
+    mark.append(slice(a, b));
+    fragment.append(slice(cursor, a), mark);
+    cursor = b;
+  }
+  fragment.append(slice(cursor, end));
+  return fragment;
+}
+
+function sourceCharacters(text, originalOffset, {highlightedSpaces, hiraganaLookalikes}) {
   const fragment = document.createDocumentFragment();
   for (const part of text.match(/[\t\p{Zs}]|[\p{Script=Hiragana}\p{Script=Katakana}ー]+|[^\t\p{Zs}\p{Script=Hiragana}\p{Script=Katakana}ー]+/gu) || []) {
     if (/^[\t\p{Zs}]$/u.test(part)) {
@@ -2221,10 +2249,18 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   const splitKey = doc.number + ":" + sentence.number + ":" + member.span[0] + ":split";
   const candidateSplit = member.candidateSplit;
   const individual = Boolean(member.edit?.individual || candidateSplit);
-  const content = group.learned ? box : element("span", undefined, "repeated-group-range");
+  let content = group.learned ? box : element("span", undefined, "repeated-group-range");
   if (!group.learned) {
     content.classList.toggle("detached", individual);
     box.append(content);
+  }
+  // Keep one continuous bracket under inline boundary controls, excluding the group number.
+  const name = sentence.nameRanges?.find(([a, b]) => a === member.span[0] && b === member.span[1]);
+  if (name) {
+    const mark = nameSearchMark(name[2], true, true);
+    content.append(mark);
+    content = mark;
+    sentence = {...sentence, nameRanges: null};
   }
   const count = linkedMembers(group).length;
   const scope = group.contextual ? "この箇所だけ変更" : group.learned ? "過去の区切りを適用" :
@@ -2601,7 +2637,7 @@ function renderDocument(doc) {
       .map(end => [end, null]));
     const sentence = {...displayed, units: unitsForDisplay(doc, displayed), highlightedSpaces: japaneseSpaceOffsets(sourceText),
       readingPoints: readingConventionMatches(sourceText, displayed.units), hiraganaLookalikes: hiraganaLookalikeOffsets(sourceText),
-      detailSearchAnchors};
+      nameRanges: index.name_search_ranges?.[displayed.number], detailSearchAnchors};
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";

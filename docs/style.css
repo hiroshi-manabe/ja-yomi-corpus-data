@@ -338,6 +338,18 @@ a { color: var(--accent); }
   --range-ink: var(--accent);
 }
 
+.name-search-range {
+  --name-ink: #8196b0;
+  --edge: linear-gradient(var(--name-ink), var(--name-ink));
+  padding-block-end: .34em;
+  border-block-end: 1px solid var(--name-ink);
+  background: var(--edge) left bottom / var(--start-tick, 0px) .12em no-repeat,
+              var(--edge) right bottom / var(--end-tick, 0px) .12em no-repeat;
+}
+.name-search-range.range-start { --start-tick: 1px; }
+.name-search-range.range-end { --end-tick: 1px; }
+.name-search-range.unverified { border-block-end-style: dashed; }
+
 .repeated-group-marker,
 button.repeated-group-marker[aria-pressed] {
   font: .65em/1 var(--gothic);
