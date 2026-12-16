@@ -5,8 +5,8 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
-  learnedBoundaryGroup, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=candidate-pos";
+  learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=linked-cuts";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1536,7 +1536,7 @@ function readingWithdrawsAddition(doc, row, entry) {
 
 function combineSplitParts(left, right) {
   const offset = [...left.surface].length;
-  const reading = left.reading + right.reading;
+  const reading = (left.reading ?? "") + (right.reading ?? "") || null;
   const ruby = [...(left.ruby ?? []), ...(right.ruby ?? []).map(([a, b, kana]) => [a + offset, b + offset, kana])];
   return {surface: left.surface + right.surface, reading, ruby,
     choices: ruby.length ? [{reading, ruby}] : []};
@@ -2248,7 +2248,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     if (group.contextual) return save(layout, focus);
     const readings = units.map(unit => unit.reading ?? "").join("");
     const key = groupLayouts(layout);
-    const exact = [...choices, layout].find(variant => groupLayouts(variant) === key &&
+    const exact = [layout, ...choices].find(variant => groupLayouts(variant) === key &&
       variant.map(unit => unit.reading ?? "").join("") === readings);
     if (exact) {
       save(exact, focus);
@@ -2260,14 +2260,28 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     else notice("現在の読みをこの区切りに割り振れません。");
   }
   function layoutAtCuts(cuts) {
+    if (!group.learned && !group.provisional) {
+      const parts = linkedLayoutAtCuts(units, choices, cuts, member.edit?.linkedHistory);
+      if (parts) {
+        // Preserve the original ruby positions when a merged unit includes plain kana.
+        const original = choices.find(layout =>
+          cuts.every(cut => splitOffsets(layout).includes(cut)) &&
+          layout.map(part => part.reading ?? "").join("") === parts.map(part => part.reading ?? "").join(""));
+        if (!original) return parts;
+        const merged = mergeAtCuts(original, cuts);
+        return merged.every((part, i) => part.reading === parts[i].reading) ? merged : parts;
+      }
+    }
     const exact = [...layouts.values()].find(layout => String(splitOffsets(layout)) === String(cuts));
     if (exact) return exact;
     const suggested = group.suggestedLayouts.find(({parts, existingCuts}) =>
       existingCuts.every(cut => cuts.includes(cut)) && cuts.every(cut => splitOffsets(parts).includes(cut)));
-    if (!suggested) return;
+    return suggested && mergeAtCuts(suggested.parts, cuts);
+  }
+  function mergeAtCuts(layout, cuts) {
     let cursor = 0;
     const parts = [];
-    for (const unit of suggested.parts) {
+    for (const unit of layout) {
       if (!parts.length || cuts.includes(cursor)) parts.push(unit);
       else parts.push(combineSplitParts(parts.pop(), unit));
       cursor += [...unit.surface].length;

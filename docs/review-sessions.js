@@ -1,4 +1,4 @@
-import {allocateRangeReadings, requiresReading} from "./syntax.js?v=compatibility-ruby";
+import {allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=compatibility-ruby";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
@@ -491,6 +491,27 @@ export function repeatedUnits(group, member) {
   return member.edit?.units ?? (group.provisional ? member.units : group.defaultUnits) ?? member.units;
 }
 
+// Reuse kana offsets only for the same whole reading. Current boundaries
+// take priority over earlier choices and the original document layouts.
+export function linkedLayoutAtCuts(units, layouts, cuts, history) {
+  const chars = [...units.map(u => u.surface).join("")];
+  const kana = units.map(u => u.reading ?? "").join("");
+  const offsets = {};
+  for (const layout of layouts) {
+    Object.assign(offsets, rememberRangeReadings(layout).cuts[kana]);
+  }
+  Object.assign(offsets, history?.cuts[kana], rememberRangeReadings(units).cuts[kana]);
+  const edges = [0, ...cuts, chars.length];
+  offsets[0] = 0;
+  if (cuts.some((cut, i) => offsets[cut] == null || offsets[cut] < offsets[edges[i]] || offsets[cut] > kana.length)) {
+    return null;
+  }
+  return edges.slice(1).map((end, i) => ({
+    surface: chars.slice(edges[i], end).join(""),
+    reading: kana.slice(offsets[edges[i]], offsets[end]) || null,
+  }));
+}
+
 export function learnedBoundaryGroup(doc, row, choice, edits) {
   const units = unitsIn(row, choice.span);
   if (units[0]?.start !== choice.span[0] || units.at(-1)?.end !== choice.span[1]) return null;
@@ -565,7 +586,16 @@ export function repeatedChanges(doc, group, member, units, individual = member.e
   const marks = reviewParts(units, offsets);
   if (!marks) return null;
   const selected = individual ? [member] : linkedMembers(group);
-  return selected.map(item => [item.key, repeatedOperation(doc, group, item, units, individual, marks)]);
+  const before = repeatedUnits(group, member);
+  let history = member.edit?.linkedHistory;
+  if (!group.learned && !group.provisional && units.length < before.length) {
+    history = rememberRangeReadings(before, structuredClone(history));
+  }
+  return selected.map(item => {
+    const operation = repeatedOperation(doc, group, item, units, individual, marks);
+    if (history) operation.linkedHistory = history;
+    return [item.key, operation];
+  });
 }
 
 // Keep each displayed layout in the browser so undo restores the previous edits,
@@ -595,12 +625,14 @@ export function rejoinRepeated(doc, group, member) {
     ? shared : baseline;
   const marks = peers.length ? reviewParts(units, repeatedReviewOffsets(peers[0])) ?? [] : [];
   const current = reviewParts(repeatedUnits(group, member), repeatedReviewOffsets(member));
+  const edit = !marks.length && repeatedSignature(units) === repeatedSignature(baseline) ? null :
+    repeatedOperation(doc, group, member, units, false, marks);
+  if (edit && units === shared && peers[0].edit?.linkedHistory) edit.linkedHistory = peers[0].edit.linkedHistory;
   return {
     units,
     changed: JSON.stringify(marks) !== JSON.stringify(current) ||
       repeatedSignature(units) !== repeatedSignature(repeatedUnits(group, member)),
-    edit: !marks.length && repeatedSignature(units) === repeatedSignature(baseline) ? null :
-      repeatedOperation(doc, group, member, units, false, marks),
+    edit,
   };
 }
 
@@ -827,7 +859,7 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
           ...(operation.marks ? {marks: operation.marks, units: operation.units} : {})};
       }
       if (operation.op === "review_comment") return operation;
-      const {comment, override, ...publicOperation} = operation;
+      const {comment, override, linkedHistory, ...publicOperation} = operation;
       const reference = [operation.doc, operation.sentence].join(":");
       if (comment || override) privateNotes[reference] = {comment, override};
       if (comment) publicOperation.private_comment = true;
