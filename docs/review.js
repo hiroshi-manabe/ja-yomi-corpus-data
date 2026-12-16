@@ -6,7 +6,7 @@ import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictiona
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=crossing-cuts";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=alternate-pos";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -902,7 +902,8 @@ function votedDictionaryBadge(entry, editing) {
   const surface = proposal?.lemma ?? entry.surface;
   const reading = proposal?.reading ?? entry.reading;
   const addition = entry.reading_addition;
-  const text = (addition ? "読み追加" : "辞書候補") + " · " + surface + "（" + hiragana(reading) + "）";
+  const alternate = addition && activeSession?.reclassify?.includes(key);
+  const text = (alternate ? "別品詞で登録" : addition ? "読み追加" : "辞書候補") + " · " + surface + "（" + hiragana(reading) + "）";
   const toggle = editing && mode === "in-progress" && vote && proposal;
   const badge = toggle ? button(text, () => {
     if (!canEdit()) return;
@@ -932,6 +933,16 @@ function votedDictionaryBadge(entry, editing) {
     const existing = addition.existing.map(({reading, pos}) =>
       reading + "（" + pos.filter(part => part !== "*").join("・") + "）");
     info.append(element("p", "既存の辞書項目 · " + (existing.join("、") || "なし")));
+    if (toggle) {
+      info.append(element("p", "別品詞を選ぶと、提出後に品詞・原形を調べ、詳細処理で登録を確認します。"));
+      info.append(button(alternate ? "読み追加に戻す" : "別品詞で登録", () => {
+        if (!canEdit()) return;
+        const keys = new Set(activeSession.reclassify);
+        if (alternate) keys.delete(key); else keys.add(key);
+        if (replaceSession({...activeSession, reclassify: [...keys],
+          dictionaryOverrides: {...activeSession.dictionaryOverrides, [key]: true}})) draw();
+      }));
+    }
   }
   if (surface !== entry.surface || reading !== entry.reading) {
     info.append(element("p", "文中の表記 · " + entry.surface + "（" + hiragana(entry.reading) + "）"));
@@ -2746,13 +2757,33 @@ function renderDocument(doc) {
             row.append(line);
           }
         }
+        if (item.pos_review) {
+          if (annotationEditing && item.approval_id) {
+            const label = element("label");
+            const check = element("input");
+            check.type = "checkbox";
+            check.checked = Boolean(activeSession.acceptPos?.[doc.number]?.includes(item.approval_id));
+            check.addEventListener("change", () => {
+              if (!canEdit()) return;
+              const ids = new Set(activeSession.acceptPos?.[doc.number]);
+              if (check.checked) ids.add(item.approval_id); else ids.delete(item.approval_id);
+              if (!replaceSession({...activeSession, acceptPos: {...activeSession.acceptPos, [doc.number]: [...ids]}}))
+                check.checked = !check.checked;
+            });
+            label.append(check, span + " をこの品詞・原形で登録（未選択なら見送り）");
+            row.append(label);
+          }
+          continue;
+        }
         if (annotationEditing && item.span) rangeEditors.append(detailRangeEditor(doc, sentence, item, refreshRevert));
       }
       if (annotationEditing) {
         if (editors.has(editKey) || edits.get(editKey)?.units) rangeEditors.append(editorView(doc, sentence));
         if (rangeEditors.childElementCount) row.append(rangeEditors);
-        rangeEditors.append(revert);
-        row.append(detailComment(doc, sentence));
+        if (sentence.detail.some(item => !item.pos_review)) {
+          rangeEditors.append(revert);
+          row.append(detailComment(doc, sentence));
+        }
       }
     } else if (annotationEditing) {
       const ranges = bulkClearedRanges(doc, sentence,

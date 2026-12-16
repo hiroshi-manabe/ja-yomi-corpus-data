@@ -380,7 +380,9 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
     (session.dictionaryDisabled?.length ?? 0) - dictionaryDisabled.length +
     Object.keys(session.dictionaryOverrides ?? {}).length - Object.keys(dictionaryOverrides).length +
     (session.boundaryJoins?.length ?? 0) - boundaryJoins.length;
-  return {...session, docs: nextDocs, edits, editors, boundaryJoins, dictionaryDecisions, dictionaryDisabled, dictionaryOverrides,
+  const acceptPos = Object.fromEntries([...compatible].map(([number, doc]) => [number,
+    (session.acceptPos?.[number] ?? []).filter(id => doc.sentences.some(row => row.detail?.some(item => item.approval_id === id)))]));
+  return {...session, acceptPos, docs: nextDocs, edits, editors, boundaryJoins, dictionaryDecisions, dictionaryDisabled, dictionaryOverrides,
     replayWarning: {documents: [...new Set([...(session.replayWarning?.documents ?? []), ...stale])],
       failed: (session.replayWarning?.failed ?? 0) + failed}};
 }
@@ -694,6 +696,7 @@ export function dictionaryVotes(docs, include = () => true) {
         const signature = JSON.stringify([lemma, reading, pos, decision.register !== false]);
         const decisions = votes.get(doc.number);
         if (!decisions.has(signature)) decisions.set(signature, {...decision, reasons: new Set()});
+        if (entry.reading_addition) decisions.get(signature).addition = true;
         decisions.get(signature).reasons.add(decision.reason);
       }
     }
@@ -772,6 +775,10 @@ export function returnedSession(original, item, doc) {
   const session = {id: crypto.randomUUID(), phase: "active", returnOf: original.submission,
     mode: state === "completed" ? "completed" : "in-progress", queue: state === "detail" ? "detail" : "bulk",
     docs: [{number, revision}], editors: [], boundaryJoins: [], unapplied: []};
+  const approval = original.operations.find(op => op.doc === number && ["approve_details", "approve_bulk"].includes(op.op));
+  session.reclassify = approval?.reclassify ?? [];
+  session.acceptPos = {[number]: (approval?.accept_pos ?? []).filter(id =>
+    doc.sentences.some(row => row.detail?.some(item => item.approval_id === id)))};
   const edits = new Map(), bySentence = new Map();
   const save = (key, op) => edits.set(key, {...op, replayBase: editReplayBase(doc, op)});
   original.operations.forEach((op, i) => {
@@ -823,7 +830,7 @@ export function returnedSession(original, item, doc) {
     session.dictionaryDecisions = freezeDictionaryVotes(votes, session.docs);
     session.dictionaryDisabled = review?.disabled ?? [];
     for (const [key, decision] of Object.entries(session.dictionaryDecisions)) {
-      decision.enabled = Boolean(review?.enabled && Object.hasOwn(review.enabled, key) &&
+      decision.enabled = session.reclassify.includes(key) || Boolean(review?.enabled && Object.hasOwn(review.enabled, key) &&
         (sameProposal(review.enabled[key], decision.proposal) || !review.enabled[key] && !decision.proposal));
     }
   }
@@ -859,6 +866,8 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
         return {op: "mark_group", doc, sentence, span, group, individual,
           ...(operation.marks ? {marks: operation.marks, units: operation.units} : {})};
       }
+      if (operation.op === "approve_details" && session.acceptPos?.[operation.doc]?.length)
+        return {...operation, accept_pos: session.acceptPos[operation.doc]};
       if (operation.op === "review_comment") return operation;
       const {comment, override, linkedHistory, ...publicOperation} = operation;
       const reference = [operation.doc, operation.sentence].join(":");
@@ -875,6 +884,13 @@ export function prepareSubmission(session, selected, edits, candidateKeys = new 
       for (const [key, submitted] of votes) {
         const vote = session.dictionaryDecisions?.[key] ?? submitted;
         if (!(session.dictionaryOverrides?.[key] ?? vote.enabled)) continue;
+        if (session.reclassify?.includes(key)) {
+          for (const op of payload.operations) {
+            if (op.op === "approve_bulk" && [...(submitted.documents.get(op.doc)?.values() ?? [])].some(d => d.addition))
+              (op.reclassify ??= []).push(key);
+          }
+          continue;
+        }
         enabled[key] = vote.proposal;
         const locallySupported = [...submitted.documents.values()].some(decisions =>
           [...decisions.values()].some(decision => sameProposal(decision.proposal, vote.proposal)));
