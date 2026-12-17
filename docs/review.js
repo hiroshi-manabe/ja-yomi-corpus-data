@@ -1820,6 +1820,11 @@ function renderDictionaryBoundaries(doc, sentence, editing, footnotes, linked) {
   }
   for (let i = 0; i < units.length; i++) {
     let unit = units[i];
+    const item = linked.get(sentence.number + ":" + unit.start);
+    if (item?.group.learned && item.member.units.length === 1 && !offered.has(unit.start) && !offered.has(unit.end)) {
+      fragment.append(renderRepeatedExpression(doc, sentence, item.group, item.member, item.number, footnotes, editing));
+      continue;
+    }
     if (offered.has(unit.start)) fragment.append(marker(unit.start));
     const markers = [];
     const cuts = [];
