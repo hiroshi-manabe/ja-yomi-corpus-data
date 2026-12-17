@@ -204,6 +204,7 @@ export function searchMatcher(query) {
 
 export function alwaysHighlightReading(unit, units = []) {
   const {surface} = unit;
+  if (unit.reading && unit.blind_confirmation === unit.reading) return false;
   // The ambiguous reading belongs to 何 even when the particle is a separate unit.
   return surface === "何か" || (surface === "何" && units.some(next =>
     next.start === unit.end && next.surface === "か")) ||

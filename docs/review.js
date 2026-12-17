@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
-  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=reading-points";
+  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=blind-reading";
 import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=reading-points";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=blind-reading";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -252,11 +252,12 @@ function readingOmissionCue(doc, sentence, unit) {
 
 function unitsForDisplay(doc, sentence) {
   const defaults = index.contextual_reading_defaults;
-  if (doc.state !== "bulk" || !defaults || !sentence.units) return sentence.units;
+  if (doc.state !== "bulk" || !sentence.units) return sentence.units;
   const reason = "Reading differs from prepared Sudachi";
   return sentence.units.map(unit => {
     if (!unit.changes.includes(reason) || !unit.reading ||
-        defaults[`${doc.number}:${sentence.number}:${unit.start}:${unit.end}`] !== unit.reading) return unit;
+        (unit.blind_confirmation !== unit.reading &&
+         defaults?.[`${doc.number}:${sentence.number}:${unit.start}:${unit.end}`] !== unit.reading)) return unit;
     return {...unit, changes: unit.changes.filter(change => change !== reason)};
   });
 }
