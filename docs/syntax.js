@@ -201,3 +201,13 @@ export function searchMatcher(query) {
   return sentence => sentence.status !== "excluded" && matches(layer === "text" ? sentence.text :
     (sentence.units ?? []).map(unit => [unit.surface, unit.reading]));
 }
+
+export function alwaysHighlightReading(unit, units = []) {
+  const {surface} = unit;
+  // The ambiguous reading belongs to 何 even when the particle is a separate unit.
+  return surface === "何か" || (surface === "何" && units.some(next =>
+    next.start === unit.end && next.surface === "か")) ||
+    /^表[さしすせそ][ぁ-ゖー]*$/u.test(surface) ||
+    surface === "行って" || /^はい(?:[らりるれろ]|っ[たて])/.test(surface) ||
+    (surface === "方" && unit.context_reading !== unit.reading);
+}

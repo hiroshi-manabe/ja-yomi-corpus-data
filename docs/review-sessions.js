@@ -1,4 +1,4 @@
-import {allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=compatibility-ruby";
+import {allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=reading-points";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 

@@ -1,12 +1,12 @@
-import {allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
-  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=compatibility-ruby";
+import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
+  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=reading-points";
 import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=alternate-pos";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=reading-points";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1188,12 +1188,6 @@ function bindRuby(node, control) {
   });
 }
 
-function alwaysHighlightReading(unit) {
-  // Flag a joined kana form for review even when Sudachi and the API agree on its boundary.
-  return unit.surface === "行って" || /^はい(?:[らりるれろ]|っ[たて])/.test(unit.surface) ||
-    (unit.surface === "方" && unit.context_reading !== unit.reading);
-}
-
 function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
                     chooseReading = i => readingChoice(doc, sentence, unit, i), linked = null) {
   const box = element("span", undefined, "unit");
@@ -1208,7 +1202,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     }
     container.append(renderSourceText(chars.slice(cursor, end).join(""), unit.start + cursor, sentence));
   }
-  const alwaysHighlight = alwaysHighlightReading(unit);
+  const alwaysHighlight = alwaysHighlightReading(unit, sentence.units);
   if (unit.changes.length || alwaysHighlight) {
     box.classList.add("stage-change");
     const reasons = [...unit.changes];
@@ -2675,7 +2669,7 @@ function renderDocument(doc) {
       sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
         unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
-        alwaysHighlightReading(unit));
+        alwaysHighlightReading(unit, sentence.units));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
     row.id = "sentence-" + sentence.number;
