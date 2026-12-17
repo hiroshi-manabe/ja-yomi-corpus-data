@@ -1,4 +1,4 @@
-import {allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=reading-points";
+import {circleSymbols, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=circle-symbols";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
@@ -92,7 +92,7 @@ const sameSpan = (first, second) => first?.[0] === second?.[0] && first?.[1] ===
 export const isReviewRangeEdit = action => ["clear", "mark_kana", "mark_number", "mark_symbol", "mark_group"].includes(action);
 
 export function missingRequiredRuby(unit) {
-  if (unit.reading || unit.surface === "〇" ||
+  if (unit.reading || circleSymbols(unit.surface) ||
       /^[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?$/u.test(unit.surface)) return false;
   if (unit.review?.includes("missing_required_ruby")) return true;
   if (unit.target === undefined) return requiresReading(unit.surface);
@@ -151,6 +151,7 @@ export function reviewMarkOperation(unit) {
   if (!unit || unit.target) return null;
   if (!unit.reading && /^[0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?$/u.test(unit.surface)) return "mark_number";
   if (unit.reading && /^[\p{Script=Hiragana}\p{Script=Katakana}ーｰ〜～・･]+$/u.test(unit.surface)) return "mark_kana";
+  if (!unit.reading && unit.surface !== "〇" && circleSymbols(unit.surface)) return "mark_symbol";
   if (!unit.reading && /^[\p{P}\p{S}\p{M}]+$/u.test(unit.surface) && /[\p{P}\p{S}]/u.test(unit.surface)) return "mark_symbol";
   return null;
 }

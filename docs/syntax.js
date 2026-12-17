@@ -59,9 +59,10 @@ function anchorsMatch(visible, pronounced) {
 
 const optionalReading = /^(?:[wｗ]+|(?:[〇○◯零一二三四五六七八九壱弐参壹貳參][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]*){2,})$/u;
 
-export const allowsNoReading = surface => optionalReading.test(surface);
+export const circleSymbols = surface => /^(?:[〇○◯][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]*)+$/u.test(surface);
+export const allowsNoReading = surface => !circleSymbols(surface) && optionalReading.test(surface);
 
-export const requiresReading = surface => surface !== "〇" && !allowsNoReading(surface) &&
+export const requiresReading = surface => !circleSymbols(surface) && !allowsNoReading(surface) &&
   (bearing(surface) || /[0-9０-９]/u.test(surface) && /\p{L}/u.test(surface));
 
 export function validReading(unit) {
