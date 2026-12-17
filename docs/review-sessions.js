@@ -155,6 +155,27 @@ export function reviewMarkOperation(unit) {
   return null;
 }
 
+// Prefer actual searches over overlapping no-search notes. Keep ranges disjoint
+// because the renderer advances through the source characters only once.
+export function nameDisplay(sentence, searches = []) {
+  const ranges = [...searches];
+  const components = [];
+  for (const {span: [a, b], parts, kind} of sentence.known_names ?? []) {
+    if (kind === "standard_surname" || ranges.some(([x, y]) => x < b && a < y)) continue;
+    ranges.push([a, b, "known"]);
+    components.push(...parts);
+  }
+  // Search receipts store the full span only. Keep existing unit boundaries.
+  for (const {start, end} of sentence.units ?? []) {
+    if (searches.some(([a, b]) => a <= start && end <= b)) components.push([start, end]);
+  }
+  return {nameRanges: ranges.sort(([a], [b]) => a - b), nameComponents: components};
+}
+
+export function insideNamePart(sentence, cut) {
+  return sentence.nameComponents?.some(([a, b]) => a < cut && cut < b);
+}
+
 export function readingSplits(unit, state) {
   return (unit.split_suggestions ?? []).flatMap(({units: parts, kind, required}, choice) =>
     (!["kana_boundary", "dictionary_candidate", "document_candidate", "provisional_b"].includes(kind) || state === "bulk") &&

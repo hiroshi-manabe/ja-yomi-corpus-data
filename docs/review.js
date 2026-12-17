@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
   rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=blind-reading";
-import {allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
+import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=blind-reading";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=name-parts";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -120,7 +120,7 @@ function nameSearchMark(verified, start, end) {
   mark.classList.toggle("unverified", !verified);
   mark.classList.toggle("range-start", start);
   mark.classList.toggle("range-end", end);
-  mark.title = verified ? "人名検索で読みを確認" : "人名検索で読みを確認できませんでした";
+  mark.title = verified === "known" ? "著名人判定（検索なし）" : verified ? "人名検索で読みを確認" : "人名検索で読みを確認できませんでした";
   return mark;
 }
 
@@ -1605,7 +1605,8 @@ function renderCandidateSplit(doc, sentence, unit, editing, footnotes, intact) {
     node.setAttribute("aria-pressed", String(selected));
     return node;
   }
-  const marks = chars.slice(1).map((_, index) => index + 1);
+  const marks = chars.slice(1).map((_, index) => index + 1)
+    .filter(cut => !insideNamePart(sentence, unit.start + cut));
   if (!split) {
     const markers = marks.map(cut => ({cut, node: marker(cut)}));
     return intact ? intact(markers) : renderUnit(doc, sentence, unit, editing, footnotes, markers);
@@ -1626,10 +1627,19 @@ function renderCandidateSplit(doc, sentence, unit, editing, footnotes, intact) {
   return fragment;
 }
 
+function visibleSplits(doc, sentence, unit) {
+  const options = readingSplits(unit, doc.state);
+  if (!sentence.nameComponents?.length) return options;
+  const edit = edits.get(doc.number + ":" + sentence.number + ":" + unit.start + ":split");
+  return options.filter(option => option.required || option.kind === "provisional_b" ||
+    edit?.choice === option.choice ||
+    !splitOffsets(option.parts).some(cut => insideNamePart(sentence, unit.start + cut)));
+}
+
 function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
   const scope = doc.number + ":" + sentence.number;
   const key = scope + ":" + unit.start + ":split";
-  const options = readingSplits(unit, doc.state);
+  const options = visibleSplits(doc, sentence, unit);
   if (doc.state === "bulk" && [...unit.surface].length > 1 && !options.some(option => option.required) &&
       isDictionaryCandidateUnit(sentence, unit) && edits.get(key)?.op !== "split_reading") {
     return renderCandidateSplit(doc, sentence, unit, editing, footnotes);
@@ -2390,7 +2400,8 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       offset, end - member.span[0], preferred);
     const unit = {...source, ...part, start, end, target, choices: candidates.choices,
       ruby: source?.ruby ?? template?.ruby ?? [], changes: source?.changes ?? [], review: source?.review ?? []};
-    const markers = alternatives.filter(cut => offset < cut && cut < end - member.span[0])
+    const markers = alternatives.filter(cut => offset < cut && cut < end - member.span[0] &&
+      (group.provisional || !insideNamePart(sentence, member.span[0] + cut)))
       .map(cut => ({cut: cut - offset, node: marker(cut)}));
     if (group.provisional) {
       unit.layout = {provisional: member.span[0], cuts: currentCuts};
@@ -2632,7 +2643,7 @@ function renderDocument(doc) {
       .map(end => [end, null]));
     const sentence = {...displayed, units: unitsForDisplay(doc, displayed), highlightedSpaces: japaneseSpaceOffsets(sourceText),
       readingPoints: readingConventionMatches(sourceText, displayed.units), hiraganaLookalikes: hiraganaLookalikeOffsets(sourceText),
-      nameRanges: index.name_search_ranges?.[displayed.number], detailSearchAnchors};
+      ...nameDisplay(displayed, index.name_search_ranges?.[displayed.number]), detailSearchAnchors};
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
@@ -2640,7 +2651,7 @@ function renderDocument(doc) {
     const editKey = doc.number + ":" + sentence.number + ":line";
     const editingText = rowEditing && editors.has(editKey);
     const replacedText = rowEditing && Boolean(edits.get(editKey)?.units);
-    const splitSuggestions = sentence.units?.some(unit => readingSplits(unit, doc.state)
+    const splitSuggestions = sentence.units?.some(unit => visibleSplits(doc, sentence, unit)
       .some(option => option.kind !== "dictionary_decomposition"));
     const dictionaryJoins = doc.state === "bulk" && sentence.dictionary_joins?.length;
     if (sentence.status === "excluded") {
