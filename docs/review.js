@@ -2695,7 +2695,7 @@ function renderDocument(doc) {
       .some(([, op]) => isReviewRangeEdit(op.op) || ["split_dictionary_candidate", "split_reading"].includes(op.op));
     const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
-      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.length ||
+      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.some(note => !note.rendaku_confirmed) ||
       sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
         unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
