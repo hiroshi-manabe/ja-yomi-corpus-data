@@ -2272,6 +2272,8 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
   const choices = [...group.layouts, ...group.suggestedLayouts.map(item => item.parts)];
   const layouts = new Map(choices.map(layout => [groupLayouts(layout), layout]));
+  // Only original occurrences count, never inferred or suggested dictionary splits.
+  const observed = new Set(group.members.flatMap(peer => splitOffsets(peer.units)));
   const currentCuts = splitOffsets(units);
   const alternatives = [...new Set([...layouts.values()].flatMap(splitOffsets))].sort((a, b) => a - b);
   box.title = group.surface + " · " + scope;
@@ -2362,6 +2364,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
 
   const whole = member.units.length === 1 && member.units[0];
   const free = !group.learned && whole && isDictionaryCandidateUnit(sentence, whole) &&
+    ![...observed].some(cut => insideNamePart(sentence, whole.start + cut)) &&
     (!member.edit || candidateSplit) &&
     [...whole.surface].length > 1 && !readingSplits(whole, doc.state).some(option => option.required);
   const marked = member.edit?.op === "mark_group";
@@ -2401,7 +2404,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const unit = {...source, ...part, start, end, target, choices: candidates.choices,
       ruby: source?.ruby ?? template?.ruby ?? [], changes: source?.changes ?? [], review: source?.review ?? []};
     const markers = alternatives.filter(cut => offset < cut && cut < end - member.span[0] &&
-      (group.provisional || !insideNamePart(sentence, member.span[0] + cut)))
+      (group.provisional || observed.has(cut) || !insideNamePart(sentence, member.span[0] + cut)))
       .map(cut => ({cut: cut - offset, node: marker(cut)}));
     if (group.provisional) {
       unit.layout = {provisional: member.span[0], cuts: currentCuts};
