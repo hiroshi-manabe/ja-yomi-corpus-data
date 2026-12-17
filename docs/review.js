@@ -1576,7 +1576,7 @@ function combineSplitParts(left, right) {
     choices: ruby.length ? [{reading, ruby}] : []};
 }
 
-function renderCandidateSplit(doc, sentence, unit, editing, footnotes, intact) {
+function renderCandidateSplit(doc, sentence, unit, editing, footnotes) {
   const scope = doc.number + ":" + sentence.number;
   const key = scope + ":" + unit.start + ":split";
   const split = editing ? edits.get(key) : null;
@@ -1609,7 +1609,7 @@ function renderCandidateSplit(doc, sentence, unit, editing, footnotes, intact) {
     .filter(cut => !insideNamePart(sentence, unit.start + cut));
   if (!split) {
     const markers = marks.map(cut => ({cut, node: marker(cut)}));
-    return intact ? intact(markers) : renderUnit(doc, sentence, unit, editing, footnotes, markers);
+    return renderUnit(doc, sentence, unit, editing, footnotes, markers);
   }
   const fragment = document.createDocumentFragment();
   const edges = [0, ...active, chars.length];
@@ -2275,7 +2275,13 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   // Only original occurrences count, never inferred or suggested dictionary splits.
   const observed = new Set(group.members.flatMap(peer => splitOffsets(peer.units)));
   const currentCuts = splitOffsets(units);
-  const alternatives = [...new Set([...layouts.values()].flatMap(splitOffsets))].sort((a, b) => a - b);
+  // Candidate cuts must use the same linked operation as attested boundaries.
+  // Keep the old individual split editor only for already saved split operations.
+  const free = !group.learned && !group.provisional && group.members.find(peer =>
+    peer.units.length === 1 && isDictionaryCandidateUnit(
+      doc.sentences.find(row => row.number === peer.sentence), peer.units[0]));
+  const alternatives = free ? [...group.surface].slice(1).map((_, i) => i + 1) :
+    [...new Set([...layouts.values()].flatMap(splitOffsets))].sort((a, b) => a - b);
   box.title = group.surface + " · " + scope;
   if (!group.defaultUnits && !member.edit) {
     box.title += " · 元の区切りまたは読みが箇所によって異なります。";
@@ -2346,7 +2352,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const active = currentCuts.includes(cut);
     const proposed = (active ? currentCuts.filter(offset => offset !== cut) : [...currentCuts, cut]).sort((a, b) => a - b);
     const layout = layoutAtCuts(proposed);
-    if (!layout) {
+    if (!layout && !free) {
       const separator = element("span", "|", "fixed-boundary-separator");
       separator.setAttribute("aria-hidden", "true");
       return separator;
@@ -2354,7 +2360,15 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     if (!editing) return element("span", active ? "/" : "=", "tentative-separator");
     const focus = member.key + ":cut:" + cut;
     const label = group.provisional ? "暫定B単位の区切りを切り替え · " + scope : "区切りを切り替え · " + scope;
-    const node = button(active ? "/" : "=", () => changeLayout(layout, focus), label);
+    const node = button(active ? "/" : "=", () => {
+      if (layout) return changeLayout(layout, focus);
+      const reading = units.map(part => part.reading ?? "").join("");
+      const parts = allocateCandidateSplit(free.units[0], proposed, reading, doc.split_readings ?? {});
+      if (parts) return save(parts, focus);
+      if (confirm("読みを割り振れません。この範囲を詳細処理に送りますか？ · " + scope)) {
+        save(units, focus, individual, new Set([...group.surface].map((_, i) => i)));
+      }
+    }, label);
     node.className = "boundary-join-toggle";
     node.dataset.focus = focus;
     node.setAttribute("aria-label", label);
@@ -2363,10 +2377,6 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   }
 
   const whole = member.units.length === 1 && member.units[0];
-  const free = !group.learned && whole && isDictionaryCandidateUnit(sentence, whole) &&
-    ![...observed].some(cut => insideNamePart(sentence, whole.start + cut)) &&
-    (!member.edit || candidateSplit) &&
-    [...whole.surface].length > 1 && !readingSplits(whole, doc.state).some(option => option.required);
   const marked = member.edit?.op === "mark_group";
   const wholeMarked = group.learned && marked;
   const canMark = editing && !group.provisional && (!group.learned || group.contextual);
@@ -2459,11 +2469,11 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       }
       return node;
     }
-    content.append(free ? renderCandidateSplit(doc, sentence, whole, editing, footnotes, render) : render(markers));
+    content.append(render(markers));
     offset = end - member.span[0];
     if (currentCuts.includes(offset)) content.append(marker(offset));
   }
-  if (group.learned && !wholeMarked && !free && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
+  if (group.learned && !wholeMarked && editing && layouts.size > 1 && [...layouts.values()].some(layout => {
     const cuts = splitOffsets(layout);
     const union = [...new Set([...cuts, ...currentCuts])].sort((a, b) => a - b);
     const distance = union.filter(cut => cuts.includes(cut) !== currentCuts.includes(cut)).length;
