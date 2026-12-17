@@ -368,3 +368,21 @@ button.repeated-group-marker[aria-pressed=true] {
 button.repeated-group-marker:hover {
   color: var(--accent);
 }
+
+.rendaku-panel h3 { margin: 0; padding: 6px 14px; background: var(--accent-soft); font-size: .94rem; }
+.rendaku-row {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto minmax(0,1fr) auto;
+  align-items: center; gap: .35em; padding: 3px 10px; border-bottom: 1px solid var(--line);
+  color: var(--muted); font-family: var(--typeface); font-size: clamp(15px, 2.2vw, 20px);
+}
+.rendaku-row small { font: .8rem system-ui; font-variant-numeric: tabular-nums; }
+.rendaku-before, .rendaku-after { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.rendaku-before { direction: rtl; text-align: right; }
+.rendaku-toggle { font: inherit; font-size: 1.12em; padding: 3px; border-color: transparent; background: transparent; }
+.rendaku-toggle strong { color: var(--accent); font-size: 1.2em; }
+.rendaku-toggle.edited { background: var(--accent-soft); }
+.rendaku-toggle.cleared { color: var(--exclusion-ink); background: var(--exclusion-sheet); }
+@media (max-width: 540px) {
+  .rendaku-row { padding-inline: 3px; gap: 2px; }
+  .rendaku-toggle { font-size: 1em; }
+}

@@ -327,7 +327,7 @@ function readingPosition(session = activeSession) {
   const section = [...reader.children].find(node => node.getBoundingClientRect().bottom > 0);
   if (!section || section.getBoundingClientRect().top >= innerHeight) return position;
   const bottom = section.querySelector("header").getBoundingClientRect().bottom;
-  const node = [...section.querySelectorAll(".sentence")].find(row =>
+  const node = [...section.querySelectorAll(".sentence, .rendaku-row")].find(row =>
     row.getClientRects().length && row.getBoundingClientRect().bottom > bottom) ?? section;
   return {...position, document: section.id, anchor: node.id, offset: node.getBoundingClientRect().top};
 }
@@ -1110,16 +1110,20 @@ function readingChoice(doc, sentence, unit, indexAt, linked = null) {
   const displayed = cleared ? null : existing ? existing.reading : unit.reading;
   const choices = orderedReadingChoices(unit);
   const optional = choices.includes(null);
-  function change(reading, clear = false) {
+  function change(reading, clear = false, focus) {
     if (priorKey !== key) edits.delete(priorKey);
     const reset = !clear && reading === unit.reading && (reading !== null || !unit.review.length);
     const edit = {op: clear ? "clear" : "reading", doc: doc.number, sentence: sentence.number,
       span: [unit.start, unit.end], prior: unit.reading, reading,
       ...(unit.layout ? {layout: unit.layout} : {})};
     saveUnitEdit(key, edit, reset, linked);
-    draw(key + ":" + indexAt);
+    draw(focus ?? key + ":" + indexAt);
   }
-  return {key, displayed, choices, cleared, clear: () => change(null, true), next: () => {
+  return {key, displayed, choices, cleared, clear: () => change(null, true), next: (variants, focus) => {
+    if (variants) {
+      const next = variants[cleared ? 0 : variants.indexOf(displayed) + 1];
+      return change(next ?? null, !next, focus);
+    }
     if (optional) {
       const current = cleared ? -1 : choices.indexOf(displayed);
       change(choices[(current + 1) % choices.length]);
@@ -1230,6 +1234,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
   const control = editing ? chooseReading(0) : {
     displayed: unit.reading, choices: unit.choices.map(choice => choice.reading),
   };
+  box.readingControl = control;
   box.displayedReading = control.displayed;
   box.readingCleared = control.cleared;
   box.classList.toggle("missing-ruby", missingReading && !control.displayed && !control.cleared);
@@ -2458,11 +2463,10 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
         indexAt => ({
           key, scope: canMark ? markLabel : scope, cleared, displayed: cleared ? null : part.reading, choices: cycle,
           clear: canMark ? () => changeReview(true, key + ":" + indexAt) : undefined,
-          next() {
-            const next = cleared ? 0 : cycle.indexOf(part.reading) + 1;
-            const focus = key + ":" + indexAt;
-            if (!cleared && canMark && next >= cycle.length && !cycle.includes(null)) return changeReview(true, focus);
-            const reading = cycle.length ? cycle[next % cycle.length] : part.reading;
+          next(options = cycle, focus = key + ":" + indexAt) {
+            const next = cleared ? 0 : options.indexOf(part.reading) + 1;
+            if (!cleared && canMark && next >= options.length && !options.includes(null)) return changeReview(true, focus);
+            const reading = options.length ? options[next % options.length] : part.reading;
             const parts = units.map((piece, j) => i === j ? {...piece, reading} : piece);
             if (cleared) changeReview(false, focus, parts);
             else save(parts, focus);
@@ -2556,7 +2560,63 @@ function prepareRestoration(doc) {
   draw();
 }
 
-function renderDocument(doc) {
+const firstRendaku = "First review of rendaku";
+let expandedRendaku = null;
+
+function rendakuPanel(items) {
+  const section = element("article", undefined, "document rendaku-panel show-all");
+  section.id = "rendaku-panel";
+  const header = element("header", undefined, "toolbar");
+  header.append(element("h2", "連濁の確認（" + items.length + "件）"));
+  section.append(header);
+  for (const [kind, title] of ["清音", "濁音", "半濁音"].entries()) {
+    const group = items.filter(item => item.kind === kind);
+    if (!group.length) continue;
+    section.append(element("h3", title + "（" + group.length + "件）"));
+    for (const {doc, sentence, left, unit, control, variants} of group) {
+      const id = "rendaku-" + sentence.number + "-" + unit.start;
+      const open = expandedRendaku === id;
+      const line = element("div", undefined, "rendaku-row");
+      line.id = id;
+      const chars = [...sentence.text];
+      const before = element("span", undefined, "rendaku-before");
+      before.append(element("bdi", chars.slice(0, left.start).join("")));
+      const after = element("span", chars.slice(unit.end).join(""), "rendaku-after");
+      const toggle = element("button", undefined, "rendaku-toggle");
+      toggle.type = "button";
+      toggle.dataset.focus = id;
+      const value = control.displayed;
+      toggle.append(left.surface + "｜" + unit.surface + "（");
+      if (value) toggle.append(element("strong", hiragana(value[0])), hiragana(value.slice(1)));
+      else toggle.append(control.cleared ? "－" : "∅");
+      toggle.append("）");
+      toggle.classList.toggle("edited", value !== unit.reading);
+      toggle.classList.toggle("cleared", control.cleared);
+      toggle.title = "タップで読みを切り替え · －で詳細処理へ";
+      bindRuby(toggle, {clear: control.clear, next: () => control.next(variants, id)});
+      const expand = button(open ? "▴" : "▾", () => {
+        expandedRendaku = open ? null : id;
+        draw(id + "-expand");
+      }, open ? "文を閉じる" : "全文を表示して編集");
+      expand.dataset.focus = id + "-expand";
+      expand.setAttribute("aria-expanded", String(open));
+      line.append(element("small", String(sentence.number)), before, toggle, after, expand);
+      section.append(line);
+      if (open) {
+        const full = renderDocument(doc, null, sentence.number);
+        for (const node of [full, ...full.querySelectorAll("[id]")]) node.id = "expanded-" + node.id;
+        for (const link of full.querySelectorAll('a[href^="#"]')) link.hash = "#expanded-" + link.hash.slice(1);
+        for (const node of full.querySelectorAll("[aria-controls]")) {
+          node.setAttribute("aria-controls", "expanded-" + node.getAttribute("aria-controls"));
+        }
+        section.append(full);
+      }
+    }
+  }
+  return section;
+}
+
+function renderDocument(doc, tray = null, onlySentence = null) {
   const section = element("article", undefined, "document");
   section.id = "document-" + doc.number;
   const header = element("header", undefined, "toolbar");
@@ -2643,6 +2703,7 @@ function renderDocument(doc) {
     }
   }
   for (const original of doc.sentences) {
+    if (onlySentence !== null && original.number !== onlySentence) continue;
     const detailTarget = detail && Boolean(original.detail?.length);
     const readOnlyContext = detail && !detailTarget;
     const rowEditing = editing && !readOnlyContext;
@@ -2662,6 +2723,17 @@ function renderDocument(doc) {
     const sentence = {...displayed, units: unitsForDisplay(doc, displayed), highlightedSpaces: japaneseSpaceOffsets(sourceText),
       readingPoints: readingConventionMatches(sourceText, displayed.units), hiraganaLookalikes: hiraganaLookalikeOffsets(sourceText),
       ...nameDisplay(displayed, index.name_search_ranges?.[displayed.number]), detailSearchAnchors};
+    const checks = [];
+    if (tray && doc.state === "bulk" && !documentSkipped && documentAction !== "exclude" &&
+        (!sentenceAction || restoring) && sentence.status === "draft") {
+      sentence.units = sentence.units?.map((unit, i, units) => {
+        if (!i || !unit.reading || !unit.changes.includes(firstRendaku)) return unit;
+        const group = voiceGroups.find(g => g.includes(unit.reading[0]));
+        if (!group) return unit;
+        checks.push({doc, sentence, left: units[i - 1], unit, group, kind: group.indexOf(unit.reading[0])});
+        return {...unit, changes: unit.changes.filter(reason => reason !== firstRendaku)};
+      });
+    }
     const annotationStatus = saved?.status ?? sentence.status;
     const tentative = annotationStatus === "boundary_review" && sentence.tentative_boundary;
     const completed = doc.state === "completed";
@@ -2695,7 +2767,8 @@ function renderDocument(doc) {
       .some(([, op]) => isReviewRangeEdit(op.op) || ["split_dictionary_candidate", "split_reading"].includes(op.op));
     const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
       splitSuggestions || dictionaryJoins ||
-      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.some(note => !note.rendaku_confirmed) ||
+      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.some(note => !note.rendaku_confirmed && !checks.some(({unit}) =>
+        note.rendaku_confirmed === false && note.span[0] === unit.start && note.span[1] === unit.end)) ||
       sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
         unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
@@ -2851,6 +2924,20 @@ function renderDocument(doc) {
       if (ranges.childElementCount) row.append(ranges);
     }
     if (editing && !detail && (editors.has(editKey) || edits.get(editKey)?.units)) row.append(editorView(doc, sentence));
+    if (onlySentence !== null) return row;
+    for (const check of checks) {
+      const {unit, group} = check;
+      const box = [...text.querySelectorAll(".unit")].find(b => b.reviewUnit?.start === unit.start && b.reviewUnit.end === unit.end);
+      const control = box?.readingControl;
+      if (!control?.clear || !control.choices.includes(unit.reading)) {
+        row.classList.remove("unchanged");
+        box?.classList.add("stage-change");
+        continue;
+      }
+      const variants = [unit.reading, ...control.choices.filter(r => r && r !== unit.reading &&
+        group.includes(r[0]) && r.slice(1) === unit.reading.slice(1))];
+      tray.push({...check, control, variants});
+    }
     section.append(row);
   }
   return section;
@@ -2898,13 +2985,20 @@ async function draw(focus) {
     if (activeSession && mode === "in-progress" && queue !== "detail" && !activeSession.dictionaryDecisions && canEdit()) {
       replaceSession({...activeSession, dictionaryDecisions: freezeDictionaryVotes(selectedDictionaryVotes, activeSession.docs)});
     }
-    reader.replaceChildren(...loaded.map(renderDocument));
+    const tray = canEdit() && mode === "in-progress" && queue === "bulk" ? [] : null;
+    const sections = loaded.map(doc => renderDocument(doc, tray));
+    if (tray?.length) sections.push(rendakuPanel(tray));
+    reader.replaceChildren(...sections);
     reviewLoaded = true;
     $("status").textContent = chosen.length ? chosen.length + " 文書を表示中" :
       searching ? "一致する文書はありません。" :
       activeEntries().length ? "文書番号を選択してください。" : "表示できる文書はありません。";
     if (edits.size) $("status").textContent += " · 未提出 " + edits.size + " 件";
-    if (focus) reader.querySelector('[data-focus="' + CSS.escape(focus) + '"]')?.focus({preventScroll: true});
+    if (focus) {
+      const selector = '[data-focus="' + CSS.escape(focus) + '"]';
+      const target = reader.querySelector("#rendaku-panel " + selector) ?? reader.querySelector(selector);
+      target?.focus({preventScroll: true});
+    }
   } catch (error) {
     if (current === renderVersion) {
       reader.replaceChildren();
