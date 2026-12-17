@@ -994,7 +994,20 @@ function votedDictionaryBadge(entry, editing) {
   return [badge, info];
 }
 
-function dictionaryNotes(entries, editing, splitSelected = () => false) {
+function dictionaryNotes(entries, text, editing, splitSelected) {
+  let boxes;
+  function registered(entry) {
+    let reading = entry.reading;
+    if (entry.span && (!entry.lemma || entry.lemma === entry.surface)) {
+      boxes ??= [...text.querySelectorAll(".unit")].filter(box => box.reviewUnit);
+      const [start, end] = entry.span;
+      const unit = boxes.find(box => box.reviewUnit.start === start && box.reviewUnit.end === end &&
+        box.reviewUnit.surface === entry.surface);
+      const current = unit?.displayedReading;
+      if (current && current !== reading) reading = hiragana(reading) + " → " + hiragana(current);
+    }
+    registrations.set(JSON.stringify([entry.surface, reading]), {...entry, reading});
+  }
   const candidates = new Map(), registrations = new Map(), matches = new Map(), queued = new Map();
   for (const entry of entries ?? []) {
     if (entry.pending_registration) {
@@ -1002,7 +1015,7 @@ function dictionaryNotes(entries, editing, splitSelected = () => false) {
     } else if (entry.kind === "candidate" || entry.kind === "proposed") {
       if (alreadyRegistered(entry)) {
         const form = registrationForm(entry);
-        registrations.set(dictionaryKey(form), {...entry, ...form});
+        registered({...entry, ...form});
         continue;
       }
       const key = entry.kind === "candidate" ? candidateKey(entry) : dictionaryKey(entry);
@@ -1015,7 +1028,7 @@ function dictionaryNotes(entries, editing, splitSelected = () => false) {
         index.dictionary_history?.some(item =>
           item.surface === entry.surface && item.reading === entry.reading &&
           item.events?.some(event => event.action === "registered" || event.action === "rejected")))) {
-      registrations.set(JSON.stringify([entry.surface, entry.reading]), entry);
+      registered(entry);
     } else if (entry.kind === "boundary_match") {
       matches.set(JSON.stringify([entry.surface, entry.reading]), entry);
     }
@@ -2756,29 +2769,11 @@ function renderDocument(doc, tray = null, onlySentence = null) {
       annotationEditing && readingWithdrawsAddition(doc, sentence, entry)));
     const dictionaryEntries = sentence.dictionary?.filter(entry => !withdrawnAdditions.has(entry) &&
       ((!detail && !sentence.status.startsWith("skip_")) || (entry.kind !== "candidate" && entry.kind !== "proposed")));
-    const showDictionary = () => dictionaryNotes(dictionaryEntries, annotationEditing,
-      entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
-    let dictionary = showDictionary();
-    const repeatedPoint = sentence.units?.some(unit => {
-      const item = linked.get(sentence.number + ":" + unit.start);
-      return item && (item.member.edit || (!item.group.contextual && item.group.layouts.length > 1));
-    });
-    const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence)
-      .some(([, op]) => isReviewRangeEdit(op.op) || ["split_dictionary_candidate", "split_reading"].includes(op.op));
-    const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
-      splitSuggestions || dictionaryJoins ||
-      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.some(note => !note.rendaku_confirmed && !checks.some(({unit}) =>
-        note.rendaku_confirmed === false && note.span[0] === unit.start && note.span[1] === unit.end)) ||
-      sentence.hiraganaLookalikes.size ||
-      sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
-        unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
-        alwaysHighlightReading(unit, sentence.units));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
     row.id = "sentence-" + sentence.number;
     if (hits?.has(sentence.number)) row.classList.add("search-hit");
     if (documentSkipped || sentenceAction === "skip" || sentence.status.startsWith("skip_")) row.classList.add("skipped");
-    else if (!hasReviewPoint && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
     const line = element("div", undefined, "line");
     const label = element("a", String(sentence.number), "id");
     label.href = "#sentence-" + sentence.number;
@@ -2816,6 +2811,24 @@ function renderDocument(doc, tray = null, onlySentence = null) {
     } else {
       text.append(renderSourceText(sourceText, 0, sentence));
     }
+    const showDictionary = () => dictionaryNotes(dictionaryEntries, text, annotationEditing,
+      entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
+    let dictionary = showDictionary();
+    const repeatedPoint = sentence.units?.some(unit => {
+      const item = linked.get(sentence.number + ":" + unit.start);
+      return item && (item.member.edit || (!item.group.contextual && item.group.layouts.length > 1));
+    });
+    const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence)
+      .some(([, op]) => isReviewRangeEdit(op.op) || ["split_dictionary_candidate", "split_reading"].includes(op.op));
+    const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
+      splitSuggestions || dictionaryJoins ||
+      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.some(note => !note.rendaku_confirmed && !checks.some(({unit}) =>
+        note.rendaku_confirmed === false && note.span[0] === unit.start && note.span[1] === unit.end)) ||
+      sentence.hiraganaLookalikes.size ||
+      sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
+        unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
+        alwaysHighlightReading(unit, sentence.units));
+    if (!row.classList.contains("skipped") && !hasReviewPoint && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
     line.append(label, text);
     if (actions) line.append(actions);
     row.append(line);
