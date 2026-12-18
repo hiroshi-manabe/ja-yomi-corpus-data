@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
-  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=circle-symbols";
+  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=reading-allocation";
 import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=circle-symbols";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=reading-allocation";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -2031,7 +2031,7 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
   const baseline = saved?.units ?? original;
   const units = structuredClone(baseline);
   const local = editors.get(key);
-  const draft = local?.units ? local : {units, reference: structuredClone(units), history: local?.history,
+  const draft = local?.units ? local : {units, reference: structuredClone(units), history: local?.history ?? rememberRangeReadings(original),
     register: saved?.register ?? []};
   if (!saved && !editors.has(key) && preferred && preferred.join("") === chars.join("") &&
       JSON.stringify(preferred) !== JSON.stringify(original.map(unit => unit.surface))) {
@@ -2315,13 +2315,14 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     Boolean(member.edit && printUnits(units) !== printUnits(baseline)));
 
   const reviewOffsets = repeatedReviewOffsets(member);
-  function save(parts, focus, separate = individual, offsets = reviewOffsets) {
+  function save(parts, focus, separate = individual, offsets = reviewOffsets, history) {
     if (!canEdit()) return;
     const changes = repeatedChanges(doc, group, member, parts, separate, offsets);
     if (!changes) return notice("詳細処理の範囲をまたいで結合するには、先に印を外してください。");
     const reset = !offsets.size && !separate && (group.learned || group.provisional || group.defaultUnits) &&
       printUnits(parts) === printUnits(baseline);
     for (const [key, op] of changes) {
+      if (history) op.linkedHistory = history;
       storeEdit(key, reset ? null : op);
     }
     rememberWork();
@@ -2384,6 +2385,15 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const focus = member.key + ":cut:" + cut;
     const label = group.provisional ? "暫定B単位の区切りを切り替え · " + scope : "区切りを切り替え · " + scope;
     const node = button(active ? "/" : "=", () => {
+      // A linked layout's visible kana offsets omit the sound of standalone digits.
+      if (!group.contextual && /[0-9０-９]/u.test(group.surface)) {
+        const edges = [0, ...proposed, [...group.surface].length];
+        const surfaces = edges.slice(1).map((end, i) => [...group.surface].slice(edges[i], end).join(""));
+        const history = rememberRangeReadings(units, structuredClone(member.edit?.linkedHistory));
+        const result = repartitionDetail(surfaces, units, baseline, history, doc.split_readings ?? {});
+        if (!result.ambiguous) return save(result.units, focus, individual, reviewOffsets, history);
+        if (history.numbers) return notice("現在の読みをこの区切りに割り振れません。");
+      }
       if (layout) return changeLayout(layout, focus);
       const reading = units.map(part => part.reading ?? "").join("");
       const parts = allocateCandidateSplit(free.units[0], proposed, reading, doc.split_readings ?? {});

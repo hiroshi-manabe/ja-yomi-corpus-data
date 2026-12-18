@@ -131,28 +131,65 @@ export function rememberRangeReadings(units, history = {parts: {}, cuts: {}}) {
 }
 
 export function repartitionDetail(surfaces, reference, original, history, words) {
-  const current = rememberRangeReadings(reference);
+  // Restore hidden numeric kana at their source positions before merging.
+  let at = 0;
+  const expanded = reference.map(unit => {
+    const end = at + [...unit.surface].length;
+    const key = at + ":" + end;
+    at = end;
+    const hidden = history?.numbers?.[key];
+    return hidden && !unit.reading ? {...unit, reading: hidden} : unit;
+  });
+  const current = rememberRangeReadings(expanded);
   const initial = rememberRangeReadings(original);
-  const joined = reference.map(unit => unit.reading ?? "").join("");
+  const joined = expanded.map(unit => unit.reading ?? "").join("");
   let start = 0;
   const hints = surfaces.map(surface => {
     const end = start + [...surface].length;
     const key = start + ":" + end;
     start = end;
-    return {fixed: current.cuts[joined][end], unchanged: current.parts[key],
+    return {fixed: current.cuts[joined][end], unchanged: numericOptions(surface) ? null : current.parts[key],
       remembered: history?.cuts[joined]?.[end], edited: history?.parts[key],
       originalCut: initial.cuts[joined]?.[end], original: initial.parts[key]};
   });
-  const readings = allocateRangeReadings(surfaces, reference, words, hints);
+  const readings = allocateRangeReadings(surfaces, expanded, words, hints, history);
   return {ambiguous: !readings, units: surfaces.map((surface, i) => ({
     surface, reading: readings ? readings[i] : hints[i].unchanged ?? null,
   }))};
 }
 
-export function allocateRangeReadings(surfaces, reference, words, hints = null) {
+// Keep in sync with numeric_split_options in apply_yomi_review_issue.py.
+// An isolated digit has no ruby, but can consume kana from a larger word.
+const numberForms = ["ゼロ レイ", "イチ イッ", "ニ", "サン", "ヨン ヨ シ", "ゴ",
+  "ロク ロッ", "ナナ シチ", "ハチ ハッ", "キュウ ク", "ジュウ ジュッ ジッ"];
+
+function numericOptions(surface) {
+  const digits = surface.normalize("NFKC");
+  if (!/^[0-9０-９]+$/u.test(surface)) return null;
+  const forms = /^(?:[0-9]|10)$/.test(digits) ? numberForms[Number(digits)] :
+    digits === "100" ? "ヒャク ヒャッ" : digits === "1000" ? "セン" :
+    /^[2-9]0$/.test(digits) ? numberForms[digits[0]].split(" ")[0] + "ジュウ" : "";
+  const options = forms ? forms.split(" ") : [];
+  if (/^[2-9]0$/.test(digits)) options.push(options[0].slice(0,-1) + "ッ", options[0].slice(0,-2) + "ッ");
+  return ["", ...options];
+}
+
+function matchWeight(surface, reading, known, base) {
+  if (!reading) return 0;
+  if (known.includes(reading)) return base;
+  const plain = "ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポ".indexOf(reading[0]);
+  if (plain >= 0 && known.includes("カキクケコサシスセソタチツテトハヒフヘホハヒフヘホ"[plain] + reading.slice(1))) return 1;
+  if (reading.endsWith("ッ") && known.some(word => /[クキチツ]$/.test(word) &&
+      word.slice(0,-1) === reading.slice(0,-1))) return 1;
+  if (surface === "一" && reading === "イッ") return 1;
+  return 0;
+}
+
+export function allocateRangeReadings(surfaces, reference, words, hints = null, history = null) {
   const joined = reference.map(unit => unit.reading || "").join("");
   const memo = new Map();
   const base = surfaces.length + 1;
+  const numeric = surfaces.map(numericOptions);
   function solve(i, offset) {
     if (i === surfaces.length) return offset === joined.length ? {score: 0, ways: 1, readings: []} : null;
     const key = i + ":" + offset;
@@ -160,11 +197,15 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null) 
     const surface = surfaces[i];
     const known = words[surface] ?? words[surface.normalize("NFKC")] ?? [];
     const hint = hints?.[i];
+    const numbers = numeric[i];
     let best = null;
     const first = Math.max(offset, hint?.fixed ?? offset), last = hint?.fixed ?? joined.length;
     for (let end = first; end <= last; end++) {
       const reading = joined.slice(offset, end) || null;
-      if (!validReading({surface, reading}) || (!reading && /[\p{Script=Katakana}\p{Script=Hiragana}ー]/u.test(surface))) continue;
+      if (numbers) {
+        if (!numbers.includes(reading || "")) continue;
+      } else if (!validReading({surface, reading}) ||
+          (!reading && /[\p{Script=Katakana}\p{Script=Hiragana}ー]/u.test(surface))) continue;
       const suffix = solve(i + 1, end);
       if (!suffix) continue;
       // In detail review each stronger match beats all lower-ranked matches
@@ -173,7 +214,8 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null) 
         base ** 4 * Number(hint.remembered === end) + base ** 3 * Number(hint.edited === reading) +
         base ** 2 * Number(hint.originalCut === end) + base * Number(hint.original === reading) :
         2 * Number(reference.some(unit => unit.surface === surface && unit.reading === reading));
-      const score = suffix.score + Number(known.includes(reading)) + bonus;
+      const weight = numbers ? (reading ? base : 0) : matchWeight(surface, reading, known, base);
+      const score = suffix.score + weight + bonus * base ** 2;
       if (!best || score > best.score) best = {score, ways: suffix.ways, readings: [reading, ...suffix.readings]};
       else if (score === best.score) best.ways += suffix.ways;
     }
@@ -181,7 +223,16 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null) 
     return best;
   }
   const result = solve(0, 0);
-  return result?.ways === 1 ? result.readings : null;
+  if (result?.ways !== 1) return null;
+  let start = 0;
+  return result.readings.map((reading, i) => {
+    const end = start + [...surfaces[i]].length;
+    const key = start + ":" + end;
+    start = end;
+    if (!numeric[i]) return reading;
+    if (history) (history.numbers ??= {})[key] = reading;
+    return null;
+  });
 }
 
 export function indexedSearch(query) {
