@@ -160,8 +160,8 @@ export function repartitionDetail(surfaces, reference, original, history, words)
 
 // Keep in sync with numeric_split_options in apply_yomi_review_issue.py.
 // An isolated digit has no ruby, but can consume kana from a larger word.
-const numberForms = ["ゼロ レイ", "イチ イッ", "ニ", "サン", "ヨン ヨ シ", "ゴ",
-  "ロク ロッ", "ナナ シチ", "ハチ ハッ", "キュウ ク", "ジュウ ジュッ ジッ"];
+const numberForms = ["ゼロ レイ", "イチ イッ ワン", "ニ ツー トゥー", "サン スリー", "ヨン ヨ シ フォー", "ゴ ファイブ",
+  "ロク ロッ シックス", "ナナ シチ セブン", "ハチ ハッ エイト", "キュウ ク ナイン", "ジュウ ジュッ ジッ テン"];
 
 function numericOptions(surface) {
   const digits = surface.normalize("NFKC");
