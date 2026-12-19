@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
   rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=digit-sequences";
-import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
+import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateSplitState, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=digit-sequences";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=internal-b";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1039,11 +1039,12 @@ function dictionaryNotes(entries, text, editing, splitSelected) {
   for (const entry of queued.values()) notes.append(element("li", "登録待ち · " + entry.surface));
   for (const entry of candidates.values()) {
     const item = element("li", undefined, "dictionary-candidate");
-    if (splitSelected(entry)) {
+    if (splitSelected(entry) === "withdraw") {
       item.append(element("span", "辞書候補 · " + entry.surface + "（" + hiragana(entry.reading) + "）",
         "dictionary-vote-label cancelled"), element("span", "（分割を選択）"));
     } else if (entry.kind === "candidate") {
       item.append(...votedDictionaryBadge(entry, editing));
+      if (splitSelected(entry) === "internal") item.append(element("span", "（内部分割あり）"));
     } else {
       item.classList.add("dictionary-proposed");
       const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
@@ -1557,14 +1558,6 @@ function boundaryJoinToggle(rule, editing, focus) {
 function setBoundaryJoinToggle(control, joined) {
   control.textContent = joined ? "=" : "/";
   control.setAttribute("aria-pressed", String(Boolean(joined)));
-}
-
-function splitWithdrawsCandidate(doc, row, entry) {
-  const split = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":split");
-  const prefix = doc.number + ":" + row.number + ":" + entry.span[0];
-  const grouped = edits.get(prefix + ":provisional-b") ?? edits.get(prefix + ":repeated");
-  return (["split_reading", "split_dictionary_candidate"].includes(split?.op) && split.span[1] === entry.span[1]) ||
-    (grouped?.span[1] === entry.span[1] && (grouped.units.length > 1 || grouped.provisional_b && grouped.individual));
 }
 
 function readingWithdrawsAddition(doc, row, entry) {
@@ -2822,7 +2815,7 @@ function renderDocument(doc, tray = null, onlySentence = null) {
       text.append(renderSourceText(sourceText, 0, sentence));
     }
     const showDictionary = () => dictionaryNotes(dictionaryEntries, text, annotationEditing,
-      entry => annotationEditing && !replacedText && splitWithdrawsCandidate(doc, sentence, entry));
+      entry => annotationEditing && !replacedText && candidateSplitState(doc, sentence, entry, edits));
     let dictionary = showDictionary();
     const repeatedPoint = sentence.units?.some(unit => {
       const item = linked.get(sentence.number + ":" + unit.start);
@@ -3750,7 +3743,7 @@ async function prepareIssue(event) {
       const documentAction = edits.get(doc.number + ":0:scope")?.op;
       const sentenceAction = edits.get(doc.number + ":" + row.number + ":scope")?.op;
       return !["skip", "exclude"].includes(documentAction) && !["skip", "exclude"].includes(sentenceAction) &&
-        !splitWithdrawsCandidate(doc, row, entry) && !readingWithdrawsAddition(doc, row, entry) && !alreadyRegistered(entry);
+        candidateSplitState(doc, row, entry, edits) !== "withdraw" && !readingWithdrawsAddition(doc, row, entry) && !alreadyRegistered(entry);
     });
     const submission = prepareSubmission(session, chosen, operations, candidateKeys, votes);
     await checkRequiredRuby(submission.payload);

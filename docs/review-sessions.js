@@ -204,6 +204,19 @@ export function isDictionaryCandidateUnit(row, unit) {
     badge.surface === unit.surface && badge.reading === unit.reading));
 }
 
+export function candidateSplitState(doc, row, entry, edits) {
+  const split = edits.get(doc.number + ":" + row.number + ":" + entry.span[0] + ":split");
+  const prefix = doc.number + ":" + row.number + ":" + entry.span[0];
+  const grouped = edits.get(prefix + ":provisional-b") ?? edits.get(prefix + ":repeated");
+  const edit = split?.span?.[1] === entry.span[1] ? split : grouped?.span?.[1] === entry.span[1] ? grouped : null;
+  if (!edit) return null;
+  if (edit.op === "mark_group" || edit.provisional_b && edit.individual) return "withdraw";
+  if (!["split_reading", "split_dictionary_candidate"].includes(edit.op) && !(edit.units?.length > 1)) return null;
+  if (entry.kind !== "candidate" || entry.reading_addition || edit.provisional_b ||
+      (edit.op === "split_dictionary_candidate" && (!edit.units || edit.reading !== entry.reading))) return "withdraw";
+  return "internal";
+}
+
 export function allocateCandidateSplit(unit, cuts, reading, words) {
   const chars = [...unit.surface];
   const edges = [0, ...cuts, chars.length];
