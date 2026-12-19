@@ -1,4 +1,4 @@
-import {circleSymbols, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=reading-allocation";
+import {circleSymbols, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=digit-sequences";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 

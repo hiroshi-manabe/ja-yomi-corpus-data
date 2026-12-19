@@ -171,6 +171,11 @@ function numericOptions(surface) {
     /^[2-9]0$/.test(digits) ? numberForms[digits[0]].split(" ")[0] + "ジュウ" : "";
   const options = forms ? forms.split(" ") : [];
   if (/^[2-9]0$/.test(digits)) options.push(options[0].slice(0,-1) + "ッ", options[0].slice(0,-2) + "ッ");
+  if (digits.length > 1) {
+    const sequence = [...digits].map(d => numberForms[d].split(" ")[0]).join("");
+    options.push(sequence);
+    if (digits.includes("0")) options.push(sequence.replaceAll("ゼロ", "レイ"));
+  }
   return ["", ...options];
 }
 
