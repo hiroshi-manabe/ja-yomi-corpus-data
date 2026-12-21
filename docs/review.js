@@ -1331,6 +1331,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
   const evidence = unit.web_evidence;
   if (!(evidence && control.displayed === evidence.reading) &&
       !control.cleared && unit.review.length && !unit.review.includes("name_search_unverified") &&
+      !unit.review.includes("name_reading_mismatch") &&
       control.displayed === unit.reading &&
       index.unconfirmed_reading_searches?.[sentence.number]?.some(([start, end]) => start === unit.start && end === unit.end)) {
     footnotes.push({anchor: box.lastElementChild, span: [unit.start, unit.end], repeatReading: unit.reading,
@@ -1461,6 +1462,11 @@ function savedSearchFootnotes(sentence, text) {
   const originalUnits = sentence.units ?? [];
   const notes = (sentence.search_evidence ?? []).concat(originalUnits.filter(unit => unit.web_evidence)
     .map(unit => ({...unit.web_evidence, span: [unit.start, unit.end]})));
+  for (const unit of originalUnits) {
+    if (unit.name_reading_mismatch && unit.review.includes("name_reading_mismatch")) {
+      notes.push({...unit.name_reading_mismatch, mismatch: true});
+    }
+  }
   if (!notes.length) return [];
   const boxes = [...text.querySelectorAll(".unit")].filter(box => box.reviewUnit);
   const covering = ([start, end]) => boxes.filter(({reviewUnit: unit}) => unit.start < end && start < unit.end);
@@ -1470,7 +1476,7 @@ function savedSearchFootnotes(sentence, text) {
     const covered = exact ? direct : covering(note.match_span ?? note.span);
     if (!covered.length) return [];
     let expected = note.reading;
-    if (!exact) {
+    if (!exact && !note.mismatch) {
       const start = covered[0].reviewUnit.start;
       const end = covered.at(-1).reviewUnit.end;
       const original = originalUnits.filter(unit => unit.start < end && start < unit.end);
@@ -1479,7 +1485,10 @@ function savedSearchFootnotes(sentence, text) {
       expected = original.map(unit => unit.reading ?? "").join("");
     }
     const readings = covered.map(box => box.reviewUnit.target ? box.displayedReading : box.reviewUnit.reading ?? "");
-    if (readings.some(reading => reading == null) || readings.join("") !== expected) return [];
+    if ((note.mismatch && !exact) || readings.some(reading => reading == null) || readings.join("") !== expected) {
+      if (!note.mismatch || covered.some(box => box.readingCleared)) return [];
+      note.note_ja = `人名全体の読み（${hiragana(note.reading)}）を各区切りに割り振れませんでした。 ${note.note_ja}`;
+    }
     return [{...note, anchor: covered.find(box => box.reviewUnit.end >= note.span[1]),
       repeatReading: note.reading}];
   });
