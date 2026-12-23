@@ -1,4 +1,4 @@
-import {circleSymbols, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=english-numbers";
+import {circleSymbols, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=kana-split";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
@@ -683,6 +683,32 @@ export function repeatedDefaults(doc, group) {
 
 export function candidateKey(entry) {
   return JSON.stringify([entry.surface, entry.reading]);
+}
+
+// Only use exact form/reading pairs with a unique active dictionary headword.
+export function registeredHeadwords(history) {
+  const forms = new Map();
+  for (const entry of history) {
+    if (entry.disabled || !entry.inflections) continue;
+    for (const [surface, reading] of [[entry.surface, entry.reading], ...entry.inflections]) {
+      const key = candidateKey({surface, reading});
+      const previous = forms.get(key);
+      forms.set(key, previous === null || (previous && candidateKey(previous) !== candidateKey(entry)) ? null : entry);
+    }
+  }
+  return forms;
+}
+
+export function registrationStillUsed(entry, units, headwords) {
+  if (entry.kind !== "registered" || !entry.review_registered || !entry.span) return true;
+  const [start, end] = entry.usage_span ?? entry.span;
+  const unit = units?.find(part => part.start === start);
+  if (!unit) return false;
+  if (unit.end === end) return true;
+  // Older documents only stored the stem span, before ending attachment.
+  const base = !entry.usage_span && headwords.get(candidateKey(entry));
+  return Boolean(base && base.surface !== entry.surface && unit.surface.startsWith(entry.surface) &&
+    /^[ぁ-ゖー]+$/u.test(unit.surface.slice(entry.surface.length)));
 }
 
 export function readingAdditionMatches(entry, edit) {

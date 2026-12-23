@@ -153,9 +153,26 @@ export function repartitionDetail(surfaces, reference, original, history, words)
       originalCut: initial.cuts[joined]?.[end], original: initial.parts[key]};
   });
   const readings = allocateRangeReadings(surfaces, expanded, words, hints, history);
-  return {ambiguous: !readings, units: surfaces.map((surface, i) => ({
-    surface, reading: readings ? readings[i] : hints[i].unchanged ?? null,
-  }))};
+  if (readings) return {ambiguous: false, units: surfaces.map((surface, i) => ({surface, reading: readings[i]}))};
+
+  // Literal kana need no dictionary evidence, even if another part failed.
+  const literal = surfaces.map(surface => /^[ぁ-ゖァ-ヺｦ-ﾟー]+$/u.test(surface) && kana.test(katakana(surface))
+    ? katakana(surface) : null);
+  const units = surfaces.map((surface, i) => ({surface, reading: hints[i].unchanged || literal[i]}));
+  const missing = literal.flatMap((reading, i) => reading ? [] : [i]);
+  // A single digit run between known kana can absorb any pronunciation (e.g. 21).
+  // Keep that sound locally for rejoining, never as ruby on the number.
+  if (surfaces.length > 1 && missing.length === 1 && numericOptions(surfaces[missing[0]])) {
+    const i = missing[0];
+    const left = literal.slice(0, i).join(""), right = literal.slice(i + 1).join("");
+    if (joined.length >= left.length + right.length && joined.startsWith(left) && joined.endsWith(right)) {
+      const offset = [...surfaces.slice(0, i).join("")].length;
+      if (history) (history.numbers ??= {})[offset + ":" + (offset + surfaces[i].length)] =
+        joined.slice(left.length, joined.length - right.length);
+      return {ambiguous: false, units};
+    }
+  }
+  return {ambiguous: !!joined || missing.some(i => !numericOptions(surfaces[i])), units};
 }
 
 // Keep in sync with numeric_split_options in apply_yomi_review_issue.py.

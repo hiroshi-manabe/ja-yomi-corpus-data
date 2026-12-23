@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
-  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=english-numbers";
-import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateSplitState, candidateKey, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
+  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=kana-split";
+import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateSplitState, candidateKey, registeredHeadwords, registrationStillUsed, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=english-numbers";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=registered-usage";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -53,6 +53,7 @@ let searchPage = 0, searchVersion = 0, searchTimer, composingQuery = false;
 const selected = new Set(), documents = new Map(), edits = new Map(), editors = new Map();
 let renderedDocuments = new Map();
 let activeDictionaryPairs = new Set();
+let headwords = new Map();
 const dictionaryRefreshers = new WeakMap();
 const showAllDocuments = new Set();
 const showFullDetailDocuments = new Set();
@@ -997,8 +998,10 @@ function votedDictionaryBadge(entry, editing) {
 function dictionaryNotes(entries, text, editing, splitSelected) {
   let boxes;
   function registered(entry) {
-    let reading = entry.reading;
-    if (entry.span && (!entry.lemma || entry.lemma === entry.surface)) {
+    const base = !entry.lemma && headwords.get(candidateKey(entry));
+    const term = entry.lemma || base?.surface || entry.surface;
+    let reading = base?.reading ?? entry.reading;
+    if (entry.span && term === entry.surface) {
       boxes ??= [...text.querySelectorAll(".unit")].filter(box => box.reviewUnit);
       const [start, end] = entry.span;
       const unit = boxes.find(box => box.reviewUnit.start === start && box.reviewUnit.end === end &&
@@ -1006,7 +1009,7 @@ function dictionaryNotes(entries, text, editing, splitSelected) {
       const current = unit?.displayedReading;
       if (current && current !== reading) reading = hiragana(reading) + " → " + hiragana(current);
     }
-    registrations.set(JSON.stringify([entry.surface, reading]), {...entry, reading});
+    registrations.set(JSON.stringify([term, reading]), {term, reading});
   }
   const candidates = new Map(), registrations = new Map(), matches = new Map(), queued = new Map();
   for (const entry of entries ?? []) {
@@ -1052,9 +1055,8 @@ function dictionaryNotes(entries, text, editing, splitSelected) {
     }
     notes.append(item);
   }
-  for (const entry of registrations.values()) {
-    const term = entry.lemma && entry.lemma !== entry.surface ? entry.surface + " → " + entry.lemma : entry.surface;
-    notes.append(element("li", "辞書登録済み · " + term + "（" + entry.reading + "）", "dictionary-registered"));
+  for (const {term, reading} of registrations.values()) {
+    notes.append(element("li", "辞書登録済み · " + term + "（" + reading + "）", "dictionary-registered"));
   }
   for (const entry of matches.values()) {
     notes.append(element("li", "区切り修正で辞書に一致 · " + entry.surface + "（" + entry.reading + "）",
@@ -2780,6 +2782,7 @@ function renderDocument(doc, tray = null, onlySentence = null) {
     const withdrawnAdditions = new Set((sentence.dictionary ?? []).filter(entry =>
       annotationEditing && readingWithdrawsAddition(doc, sentence, entry)));
     const dictionaryEntries = sentence.dictionary?.filter(entry => !withdrawnAdditions.has(entry) &&
+      registrationStillUsed(entry, sentence.units, headwords) &&
       ((!detail && !sentence.status.startsWith("skip_")) || (entry.kind !== "candidate" && entry.kind !== "proposed")));
     const row = element("section", undefined, "sentence");
     if (readOnlyContext) row.classList.add("detail-context");
@@ -3498,6 +3501,7 @@ async function fetchIndex() {
   const response = await fetch("index.json", {cache: "no-cache"});
   if (!response.ok) throw new Error("文書一覧を読み込めませんでした。");
   latestRevisions = await response.json();
+  headwords = registeredHeadwords(latestRevisions.dictionary_history ?? []);
   const previous = activeDictionaryPairs;
   activeDictionaryPairs = new Set((latestRevisions.dictionary_history ?? [])
     .filter(entry => !entry.disabled && entry.events?.some(({action}) => action === "registered" || action === "enabled"))
