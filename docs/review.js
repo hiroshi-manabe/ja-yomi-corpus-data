@@ -6,7 +6,7 @@ import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateSplitState
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=split-additions";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=candidate-marks";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1653,8 +1653,25 @@ function renderCandidateSplit(doc, sentence, unit, editing, footnotes) {
     const markers = marks.filter(cut => start < cut && cut < end).map(cut => ({cut: cut - start, node: marker(cut)}));
     const target = Boolean(assigned && requiresReading(surface));
     const ruby = target ? [[0, end - start, assigned]] : [];
-    fragment.append(renderUnit(doc, sentence, {surface, start: unit.start + start, end: unit.start + end,
-      reading: assigned, ruby, choices: [], target, changes: ["Boundary correction"], review: []}, false, footnotes, markers));
+    const part = {surface, start: unit.start + start, end: unit.start + end,
+      reading: assigned, ruby, choices: [], target, changes: ["Boundary correction"], review: []};
+    const editable = canToggle && Boolean(split.units);
+    const focus = key + ":part:" + start;
+    const marked = split.marks?.some(([a]) => a === part.start) ?? false;
+    function toggle() {
+      const {marks = [], ...action} = split;
+      const next = marked ? marks.filter(([a]) => a !== part.start) : [...marks, [part.start, part.end]];
+      if (next.length) action.marks = next.sort(([a], [b]) => a - b);
+      record(key, action);
+      draw(target ? focus + ":0" : focus);
+    }
+    const label = surface + (marked ? "の詳細処理を取り消す" : "を詳細処理に送る");
+    const node = renderUnit(doc, sentence, part, editable && target, footnotes, markers, () => ({
+      key: focus, scope: label, cleared: marked, displayed: marked ? null : assigned,
+      choices: [assigned], next: toggle, clear: marked ? undefined : toggle,
+    }));
+    if (editable && reviewMarkOperation(part)) bindMarkButton(node, focus, marked, label, toggle);
+    fragment.append(node);
   }
   return fragment;
 }
@@ -1931,7 +1948,12 @@ function bulkClearedRanges(doc, sentence, units) {
   const bySpan = new Map(units.map(unit => [[unit.start, unit.end].join(":"), unit]));
   const marked = new Set();
   for (const [key, op] of edits) {
-    if (!key.startsWith(prefix) || !isReviewRangeEdit(op.op)) continue;
+    if (!key.startsWith(prefix)) continue;
+    if (op.op === "split_dictionary_candidate") {
+      for (const span of op.marks ?? []) marked.add(bySpan.get(span.join(":")));
+      continue;
+    }
+    if (!isReviewRangeEdit(op.op)) continue;
     if (op.op === "mark_group") {
       for (const [start, end] of op.marks ?? [op.span]) {
         for (const unit of units) if (start <= unit.start && unit.end <= end) marked.add(unit);

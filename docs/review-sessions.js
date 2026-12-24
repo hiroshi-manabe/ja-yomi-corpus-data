@@ -210,7 +210,7 @@ export function candidateSplitState(doc, row, entry, edits) {
   const grouped = edits.get(prefix + ":provisional-b") ?? edits.get(prefix + ":repeated");
   const edit = split?.span?.[1] === entry.span[1] ? split : grouped?.span?.[1] === entry.span[1] ? grouped : null;
   if (!edit) return null;
-  if (edit.op === "mark_group" || edit.provisional_b && edit.individual) return "withdraw";
+  if (edit.op === "mark_group" || edit.marks?.length || edit.provisional_b && edit.individual) return "withdraw";
   if (!["split_reading", "split_dictionary_candidate"].includes(edit.op) && !(edit.units?.length > 1)) return null;
   if (entry.kind !== "candidate" || entry.reading_addition || edit.provisional_b ||
       (edit.op === "split_dictionary_candidate" && (!edit.units || edit.reading !== entry.reading))) return "withdraw";
