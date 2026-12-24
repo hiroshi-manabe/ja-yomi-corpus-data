@@ -1283,15 +1283,16 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     else rt.textContent = reading ? hiragana(reading) : omitted ? "∅" : "―";
     if (readingCue && i === 0) {
       const reasons = [];
-      if (omission) reasons.push("読みが1文字抜けている可能性があります。付与 " + hiragana(unit.reading) +
-        " → 辞書 " + omission.map(hiragana).join("、") + "？");
-      if (mismatch) reasons.push("辞書にない読み · 付与 " + hiragana(unit.reading) +
-        " · 辞書 " + mismatch.map(hiragana).join("、") + (firstReading ? "。" : ""));
+      if (mismatch) reasons.push("辞書にない読み（辞書：" + mismatch.map(hiragana).join("、") + "）");
+      if (omission) reasons.push("1文字抜けの可能性" +
+        (mismatch && omission.every(word => mismatch.includes(word)) ? "" : "（候補：" + omission.map(hiragana).join("、") + "）"));
       if (firstReading) {
         const [occurrences, documents] = firstReading;
-        reasons.push(`この表記は確認済みの${occurrences}件・${documents}文書に出ていますが、この読みは初出です。`);
+        reasons.push(`この読みは初出（確認済み${documents}文書・${occurrences}件にはなし）`);
       }
-      const note = element("span", reasons.join(" "), "dictionary-reading-note");
+      const explanation = unit.surface + "（" + hiragana(unit.reading) + "）：" + reasons.join("。") + "。";
+      footnotes.push({anchor: box, span: [unit.start, unit.end], repeatReading: unit.reading, note_ja: explanation});
+      const note = element("span", explanation, "dictionary-reading-note");
       note.id = "dictionary-reading-" + doc.number + "-" + sentence.number + "-" + unit.start;
       note.hidden = true;
       const toggle = button(undefined, () => {
