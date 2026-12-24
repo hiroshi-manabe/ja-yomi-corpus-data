@@ -6,7 +6,7 @@ import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateSplitState
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=registered-usage";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=split-additions";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1577,10 +1577,16 @@ function readingWithdrawsAddition(doc, row, entry) {
   const replacement = edits.get(scope + ":line");
   if (replacement?.op === "replace_units") return !readingAdditionMatches(entry, replacement);
   const [start, end] = entry.span;
+  const split = edits.get(scope + ":" + start + ":split");
+  if (split?.span?.[1] === end && split.op !== "keep_kana_boundary" && !readingAdditionMatches(entry, split)) return true;
   const provisional = edits.get(scope + ":" + start + ":" + JSON.stringify({provisional: start, cuts: []}));
   if (provisional) return !readingAdditionMatches(entry, provisional);
-  const grouped = edits.get(scope + ":" + start + ":provisional-b") ?? edits.get(scope + ":" + start + ":repeated");
-  if (grouped?.span[1] === end) return grouped.units.length !== 1 || grouped.units[0].reading !== entry.reading;
+  for (const part of row.units ?? []) {
+    if (part.start >= end) break;
+    const prefix = scope + ":" + part.start;
+    const grouped = edits.get(prefix + ":provisional-b") ?? edits.get(prefix + ":repeated");
+    if (grouped && grouped.span[1] > start) return !readingAdditionMatches(entry, grouped);
+  }
   if ([start, end].some(cut => edits.has(dictionaryJoinKey(scope, cut)))) return true;
   const unit = row.units?.find(unit => unit.start === start && unit.end === end && unit.surface === entry.surface);
   if (!unit) return true;
@@ -2299,8 +2305,9 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     individual ? "この箇所だけ別扱い" : "文書内" + count + "箇所に適用";
   const choices = [...group.layouts, ...group.suggestedLayouts.map(item => item.parts)];
   const layouts = new Map(choices.map(layout => [groupLayouts(layout), layout]));
-  // Only original occurrences count, never inferred or suggested dictionary splits.
-  const observed = new Set(group.members.flatMap(peer => splitOffsets(peer.units)));
+  // Document candidate joins retain the original units, unlike inferred splits.
+  const observed = new Set(group.members.flatMap(peer => splitOffsets(peer.units.flatMap(unit =>
+    unit.split_suggestions?.find(option => option.kind === "document_candidate")?.units ?? [unit]))));
   const currentCuts = splitOffsets(units);
   // Candidate cuts must use the same linked operation as attested boundaries.
   // Keep the old individual split editor only for already saved split operations.

@@ -713,9 +713,12 @@ export function registrationStillUsed(entry, units, headwords) {
 
 export function readingAdditionMatches(entry, edit) {
   if (!entry.reading_addition || !edit) return true;
-  if (edit.op === "replace_units") {
+  // A split operation carries the original whole reading for validation.
+  // It cannot support a reading addition for any of the resulting pieces.
+  if (["split_dictionary_candidate", "split_reading", "mark_group"].includes(edit.op)) return false;
+  if (edit.op === "replace_units" || edit.op === "replace_range") {
     const [start, end] = entry.span;
-    let cursor = 0;
+    let cursor = edit.op === "replace_range" ? edit.span[0] : 0;
     return edit.units.some(unit => {
       const offset = cursor;
       cursor += [...unit.surface].length;
