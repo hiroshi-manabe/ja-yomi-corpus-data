@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
   rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=kana-split";
-import {insideNamePart, nameDisplay, allocateCandidateSplit, candidateSplitState, candidateKey, registeredHeadwords, registrationStillUsed, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
+import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSplit, candidateSplitState, candidateKey, registeredHeadwords, registrationStillUsed, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=candidate-marks";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=candidate-choices";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1328,7 +1328,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     trigger.title = [description, box.title, control.scope,
       control.clear ? "クリックで変更、長押しで消去" : "クリックで読みを切り替え"].filter(Boolean).join(" · ");
     trigger.setAttribute("aria-label", trigger.title);
-    if (control.cleared || edits.has(control.key)) ruby.classList.add(control.cleared ? "cleared" : "edited");
+    if (control.cleared || control.edited || edits.has(control.key)) ruby.classList.add(control.cleared ? "cleared" : "edited");
     bindRuby(ruby, chooseReading(i));
     box.append(ruby);
     end = stop;
@@ -1656,19 +1656,24 @@ function renderCandidateSplit(doc, sentence, unit, editing, footnotes) {
     const part = {surface, start: unit.start + start, end: unit.start + end,
       reading: assigned, ruby, choices: [], target, changes: ["Boundary correction"], review: []};
     const editable = canToggle && Boolean(split.units);
+    const original = split.allocated?.[i].reading ?? assigned;
+    const choices = target ? orderedReadingChoices({surface, reading: original,
+      choices: [...new Set([original, ...(doc.split_readings?.[surface] ?? []), assigned])].map(reading => ({reading}))
+    }) : [];
     const focus = key + ":part:" + start;
     const marked = split.marks?.some(([a]) => a === part.start) ?? false;
-    function toggle() {
-      const {marks = [], ...action} = split;
-      const next = marked ? marks.filter(([a]) => a !== part.start) : [...marks, [part.start, part.end]];
+    function toggle(reading) {
+      const {marks = [], ...action} = target && reading ? selectCandidateReading(split, i, reading) : split;
+      const next = marked || (target && reading) ? marks.filter(([a]) => a !== part.start) : [...marks, [part.start, part.end]];
       if (next.length) action.marks = next.sort(([a], [b]) => a - b);
       record(key, action);
       draw(target ? focus + ":0" : focus);
     }
     const label = surface + (marked ? "の詳細処理を取り消す" : "を詳細処理に送る");
     const node = renderUnit(doc, sentence, part, editable && target, footnotes, markers, () => ({
-      key: focus, scope: label, cleared: marked, displayed: marked ? null : assigned,
-      choices: [assigned], next: toggle, clear: marked ? undefined : toggle,
+      key: focus, choices, edited: assigned !== original, cleared: marked, displayed: marked ? null : assigned,
+      next: () => toggle(choices[marked ? 0 : choices.indexOf(assigned) + 1]),
+      clear: marked ? undefined : () => toggle(),
     }));
     if (editable && reviewMarkOperation(part)) bindMarkButton(node, focus, marked, label, toggle);
     fragment.append(node);

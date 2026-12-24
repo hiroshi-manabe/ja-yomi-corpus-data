@@ -213,8 +213,15 @@ export function candidateSplitState(doc, row, entry, edits) {
   if (edit.op === "mark_group" || edit.marks?.length || edit.provisional_b && edit.individual) return "withdraw";
   if (!["split_reading", "split_dictionary_candidate"].includes(edit.op) && !(edit.units?.length > 1)) return null;
   if (entry.kind !== "candidate" || entry.reading_addition || edit.provisional_b ||
-      (edit.op === "split_dictionary_candidate" && (!edit.units || edit.reading !== entry.reading))) return "withdraw";
+      (edit.op === "split_dictionary_candidate" && (!edit.units || edit.allocated || edit.reading !== entry.reading))) return "withdraw";
   return "internal";
+}
+
+export function selectCandidateReading(split, i, reading) {
+  const {allocated = split.units, ...action} = split;
+  action.units = split.units.map((part, index) => index === i ? {...part, reading} : part);
+  if (action.units.some((part, index) => part.reading !== allocated[index].reading)) action.allocated = allocated;
+  return action;
 }
 
 export function allocateCandidateSplit(unit, cuts, reading, words) {
