@@ -243,7 +243,10 @@ function displayNumber(number) {
 }
 
 function firstReadingCue(doc, sentence, unit) {
-  return index.first_reading_cues?.[`${doc.number}:${sentence.number}:${unit.start}`];
+  const cue = index.first_reading_cues?.[`${doc.number}:${sentence.number}:${unit.start}`];
+  // The index stores only the start offset, which a new split or join can reuse.
+  if (cue && sentence.units?.some(original => original.start === unit.start && original.end === unit.end &&
+      original.surface === unit.surface && original.reading === unit.reading)) return cue;
 }
 
 function readingOmissionCue(doc, sentence, unit) {
