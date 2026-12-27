@@ -435,7 +435,8 @@ export function repeatedGroup(doc, group, edits) {
   const members = group.occurrences.flatMap(([sentence, start, end]) => {
     const row = sentenceIn(doc, sentence);
     const units = row?.units?.filter(u => u.start < end && start < u.end);
-    if (row?.status !== "draft" || row.dictionary_joins?.length || units?.[0]?.start !== start ||
+    const eligible = row?.status === "draft" || (row?.status === "boundary_review" && row.tentative_boundary);
+    if (!eligible || row.tentative_boundary?.joins?.length || row.dictionary_joins?.length || units?.[0]?.start !== start ||
         units.at(-1).end !== end || units.some(u => missingRequiredRuby(u) ||
           u.provisional_b || u.split_suggestions?.some(item => item.required || item.kind === "provisional_b"))) return [];
     if (["skip", "exclude"].includes(edits.get(doc.number + ":" + sentence + ":scope")?.op)) return [];

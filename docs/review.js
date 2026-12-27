@@ -6,7 +6,7 @@ import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSp
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=at-kana";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=tentative-groups";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1816,8 +1816,13 @@ function renderBoundaryReadings(doc, sentence, editing, footnotes, linked) {
     const left = units[i], right = units[i + 1];
     const rule = choices.get(right?.start);
     if (!rule) {
-      const rendered = renderBoundaryUnit(doc, sentence, left, editing, footnotes, linked);
-      if (!choices.size && spans.some(([a, b]) => left.start < b && a < left.end)) {
+      const item = linked.get(sentence.number + ":" + left.start);
+      const end = item?.member.span[1] ?? left.end;
+      const rendered = item
+        ? renderRepeatedExpression(doc, sentence, item.group, item.member, item.number, footnotes, editing)
+        : renderReadingSplit(doc, sentence, left, editing, footnotes);
+      while (units[i + 1]?.start < end) i++;
+      if (!choices.size && spans.some(([a, b]) => left.start < b && a < end)) {
         for (const unit of rendered instanceof DocumentFragment ? rendered.querySelectorAll(".unit") : [rendered]) {
           unit.classList.add("tentative-target");
         }
