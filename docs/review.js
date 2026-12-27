@@ -12,6 +12,8 @@ const $ = id => document.getElementById(id);
 const reader = $("reader");
 const controls = ["size", "font", "scale", "spaces", "highlight", "changed", "hide-skipped", "hide-excluded"];
 const notes = {
+  skip_url: "スキップ（URL）",
+  skip_email: "スキップ（メールアドレス）",
   skip_alphabet: "スキップ（英字など）",
   skip_source: "スキップ（原文）",
   skip_masking: "スキップ（伏せ字）",
