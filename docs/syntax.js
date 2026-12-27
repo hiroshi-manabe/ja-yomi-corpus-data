@@ -212,6 +212,9 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null, 
   const memo = new Map();
   const base = surfaces.length + 1;
   const numeric = surfaces.map(numericOptions);
+  // Try the prepared nonnumeric parts first. A single digit run can then
+  // retain its original sound for rejoining without displaying numeric ruby.
+  let prepared = numeric.filter(Boolean).length === 1 && surfaces.length > 1;
   function solve(i, offset) {
     if (i === surfaces.length) return offset === joined.length ? {score: 0, ways: 1, readings: []} : null;
     const key = i + ":" + offset;
@@ -225,7 +228,9 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null, 
     for (let end = first; end <= last; end++) {
       const reading = joined.slice(offset, end) || null;
       if (numbers) {
-        if (!numbers.includes(reading || "")) continue;
+        if (!prepared && !numbers.includes(reading || "")) continue;
+      } else if (prepared && !known.includes(reading)) {
+        continue;
       } else if (!validReading({surface, reading}) ||
           (!reading && /[\p{Script=Katakana}\p{Script=Hiragana}ー]/u.test(surface))) continue;
       const suffix = solve(i + 1, end);
@@ -236,7 +241,7 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null, 
         base ** 4 * Number(hint.remembered === end) + base ** 3 * Number(hint.edited === reading) +
         base ** 2 * Number(hint.originalCut === end) + base * Number(hint.original === reading) :
         2 * Number(reference.some(unit => unit.surface === surface && unit.reading === reading));
-      const weight = numbers ? (reading ? base : 0) : matchWeight(surface, reading, known, base);
+      const weight = numbers ? (numbers.includes(reading || "") ? (reading ? base : 0) : -1) : matchWeight(surface, reading, known, base);
       const score = suffix.score + weight + bonus * base ** 2;
       if (!best || score > best.score) best = {score, ways: suffix.ways, readings: [reading, ...suffix.readings]};
       else if (score === best.score) best.ways += suffix.ways;
@@ -244,7 +249,12 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null, 
     memo.set(key, best);
     return best;
   }
-  const result = solve(0, 0);
+  let result = solve(0, 0);
+  if (prepared && result?.ways !== 1) {
+    prepared = false;
+    memo.clear();
+    result = solve(0, 0);
+  }
   if (result?.ways !== 1) return null;
   let start = 0;
   return result.readings.map((reading, i) => {
