@@ -163,7 +163,7 @@ export function nameDisplay(sentence, searches = []) {
   const components = [];
   for (const {span: [a, b], parts, kind} of sentence.known_names ?? []) {
     if (kind === "standard_surname" || ranges.some(([x, y]) => x < b && a < y)) continue;
-    ranges.push([a, b, "known"]);
+    ranges.push([a, b, kind === "wikipedia" ? kind : "known"]);
     components.push(...parts);
   }
   // Search receipts store the full span only. Keep existing unit boundaries.

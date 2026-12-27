@@ -6,7 +6,7 @@ import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSp
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=latin-registration";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=wiki-names";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -123,7 +123,8 @@ function nameSearchMark(verified, start, end) {
   mark.classList.toggle("unverified", !verified);
   mark.classList.toggle("range-start", start);
   mark.classList.toggle("range-end", end);
-  mark.title = verified === "known" ? "著名人判定（検索なし）" : verified ? "人名検索で読みを確認" : "人名検索で読みを確認できませんでした";
+  mark.title = verified === "wikipedia" ? "Wikipediaの人名用例が一致" :
+    verified === "known" ? "著名人判定（検索なし）" : verified ? "人名検索で読みを確認" : "人名検索で読みを確認できませんでした";
   return mark;
 }
 
@@ -263,6 +264,8 @@ function unitsForDisplay(doc, sentence) {
   return sentence.units.map(unit => {
     if (!unit.changes.includes(reason) || !unit.reading ||
         (unit.blind_confirmation !== unit.reading &&
+         !sentence.known_names?.some(name => name.kind === "wikipedia" &&
+           name.parts.some(([a, b, kana]) => a === unit.start && b === unit.end && kana === unit.reading)) &&
          defaults?.[`${doc.number}:${sentence.number}:${unit.start}:${unit.end}`] !== unit.reading)) return unit;
     return {...unit, changes: unit.changes.filter(change => change !== reason)};
   });
@@ -1454,7 +1457,7 @@ function unverifiedNameFootnotes(sentence, text) {
 function knownNameFootnotes(sentence, text) {
   if (!sentence.known_names?.length) return [];
   const units = new Map([...text.querySelectorAll(".unit")].map(box => [box.reviewUnit?.start, box]));
-  return sentence.known_names.flatMap(({span, parts, kind}) => {
+  return sentence.known_names.flatMap(({span, parts, kind, support}) => {
     const boxes = parts.map(([start, end, reading]) => {
       const box = units.get(start);
       if (box?.reviewUnit?.end === end &&
@@ -1462,7 +1465,8 @@ function knownNameFootnotes(sentence, text) {
     });
     return boxes.every(Boolean) ? [{
       span, anchor: boxes.at(-1), repeatReading: parts.map(part => part[2]).join(""),
-      note_ja: kind === "standard_surname" ? "姓の一般的な読み" : "著名人判定（検索なし）",
+      note_ja: kind === "wikipedia" ? "Wikipedia：" + support.map(([role, count]) => role + " " + count + "件一致").join("、") :
+        kind === "standard_surname" ? "姓の一般的な読み" : "著名人判定（検索なし）",
     }] : [];
   });
 }
