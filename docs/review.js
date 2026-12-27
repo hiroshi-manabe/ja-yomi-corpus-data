@@ -4232,6 +4232,31 @@ function configure() {
     const session = currentPreparedIssue();
     if (session && !staleIssue(session)) trackIssueVisit({id: session.id, away: false});
   });
+  // A suspended tab can scroll or reflow before the next paint. Keep the
+  // last visible sentence stable, unless the reviewer has already moved on.
+  let suspended;
+  function saveForBackground() {
+    clearTimeout(positionTimer);
+    if (suspended || !activeSession || !reviewLoaded || historyOpen) return;
+    const position = readingPosition();
+    suspended = {id: activeSession.id, position};
+    rememberWork(position);
+  }
+  function restoreAfterBackground() {
+    const saved = suspended;
+    if (!saved || document.hidden) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (suspended !== saved || document.hidden) return;
+      suspended = undefined;
+      if (saved.id === activeSession?.id && reviewLoaded && !historyOpen && saved.position.anchor) {
+        restoreReadingPosition(saved.position);
+      }
+    }));
+  }
+  for (const event of ["pointerdown", "touchstart", "wheel", "keydown"]) {
+    window.addEventListener(event, () => { suspended = undefined; }, {capture: true, passive: true});
+  }
+  window.addEventListener("pageshow", restoreAfterBackground);
   window.addEventListener("blur", issueTabLeft);
   window.addEventListener("focus", () => {
     issueTabReturned();
@@ -4239,10 +4264,10 @@ function configure() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      if (activeSession && reviewLoaded && !historyOpen) rememberWork(readingPosition());
+      saveForBackground();
       issueTabLeft();
-    }
-    else {
+    } else {
+      restoreAfterBackground();
       issueTabReturned();
       refreshSubmissions();
     }
@@ -4294,15 +4319,16 @@ function configure() {
   window.addEventListener("scroll", () => {
     clearTimeout(positionTimer);
     const id = activeSession?.id;
-    if (id && !historyOpen) positionTimer = setTimeout(() => {
-      if (activeSession?.id === id && reviewLoaded && !historyOpen) rememberWork(readingPosition());
+    if (id && !historyOpen && !document.hidden && !suspended) positionTimer = setTimeout(() => {
+      if (activeSession?.id === id && reviewLoaded && !historyOpen && !document.hidden && !suspended) {
+        rememberWork(readingPosition());
+      }
     }, 250);
   }, {passive: true});
   window.addEventListener("pagehide", () => {
     clearTimeout(completedScrollTimer);
     savePreferences({completedScrollTop});
-    clearTimeout(positionTimer);
-    if (activeSession && !historyOpen && reader.getAttribute("aria-busy") === "false") rememberWork(readingPosition());
+    saveForBackground();
   });
 }
 
