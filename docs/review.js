@@ -6,7 +6,7 @@ import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSp
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=tentative-groups";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=loop-review";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -2346,6 +2346,9 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
   // Document candidate joins retain the original units, unlike inferred splits.
   const observed = new Set(group.members.flatMap(peer => splitOffsets(peer.units.flatMap(unit =>
     unit.split_suggestions?.find(option => option.kind === "document_candidate")?.units ?? [unit]))));
+  for (const option of group.suggestedLayouts) {
+    if (option.loop) for (const cut of splitOffsets(option.parts)) observed.add(cut);
+  }
   const currentCuts = splitOffsets(units);
   // Candidate cuts must use the same linked operation as attested boundaries.
   // Keep the old individual split editor only for already saved split operations.
@@ -2393,7 +2396,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     else notice("現在の読みをこの区切りに割り振れません。");
   }
   function layoutAtCuts(cuts) {
-    if (!group.learned && !group.provisional) {
+    if (group.loop || (!group.learned && !group.provisional)) {
       const parts = linkedLayoutAtCuts(units, choices, cuts, member.edit?.linkedHistory);
       if (parts) {
         // Preserve the original ruby positions when a merged unit includes plain kana.
@@ -2496,7 +2499,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const unit = {...source, ...part, start, end, target, choices: candidates.choices,
       ruby: source?.ruby ?? template?.ruby ?? [], changes: source?.changes ?? [], review: source?.review ?? []};
     const markers = alternatives.filter(cut => offset < cut && cut < end - member.span[0] &&
-      (group.provisional || observed.has(cut) || !insideNamePart(sentence, member.span[0] + cut)))
+      (group.provisional || group.loop || observed.has(cut) || !insideNamePart(sentence, member.span[0] + cut)))
       .map(cut => ({cut: cut - offset, node: marker(cut)}));
     if (group.provisional) {
       unit.layout = {provisional: member.span[0], cuts: currentCuts};
@@ -2767,8 +2770,11 @@ function renderDocument(doc, tray = null, onlySentence = null) {
     for (const original of doc.sentences) {
       const action = edits.get(doc.number + ":" + original.number + ":scope")?.op;
       const row = action === "unskip" ? restoredSentence(original) : original;
-      if (row.status !== "draft" || action === "skip") continue;
+      if (action === "skip") continue;
       for (const choice of row.learned_boundaries ?? []) {
+        if (row.status !== "draft" && !(choice.loop && row.status === "boundary_review")) continue;
+        if (choice.loop && [...linked.values()].some(({member}) => member.sentence === row.number &&
+            member.span[0] < choice.span[1] && choice.span[0] < member.span[1])) continue;
         const item = learnedBoundaryGroup(doc, row, choice, edits);
         if (item && !item.member.units.some(unit => unit.provisional_b)) linked.set(row.number + ":" + choice.span[0], item);
       }

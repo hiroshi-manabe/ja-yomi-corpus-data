@@ -457,7 +457,15 @@ export function repeatedGroup(doc, group, edits) {
   // Include kana-only component readings in the comparison.
   const consistent = new Set(layouts.map(units => units.map(u => u.reading ?? "").join(""))).size === 1;
   const suggestedLayouts = [];
-  for (const {units} of members) {
+  for (const {units, sentence, span} of members) {
+    for (const choice of sentenceIn(doc, sentence).learned_boundaries ?? []) {
+      if (!choice.loop || choice.span[0] < span[0] || choice.span[1] > span[1]) continue;
+      const before = units.filter(u => u.end <= choice.span[0]);
+      const after = units.filter(u => u.start >= choice.span[1]);
+      for (const layout of choice.alternatives) {
+        suggestedLayouts.push({parts: [...before, ...layout, ...after], existingCuts: [], loop: true});
+      }
+    }
     for (const [i, unit] of units.entries()) {
       for (const option of unit.split_suggestions ?? []) {
         if (option.required || option.kind === "missing_kana_number" ||
@@ -563,7 +571,7 @@ export function learnedBoundaryGroup(doc, row, choice, edits) {
   if (units[0]?.start !== choice.span[0] || units.at(-1)?.end !== choice.span[1]) return null;
   const key = doc.number + ":" + row.number + ":" + choice.span[0] + ":repeated";
   const member = {sentence: row.number, span: choice.span, key, units, edit: edits.get(key)};
-  const group = {learned: true, contextual: choice.contextual, surface: units.map(unit => unit.surface).join(""), defaultUnits: units,
+  const group = {learned: true, loop: choice.loop, contextual: choice.contextual, surface: units.map(unit => unit.surface).join(""), defaultUnits: units,
     members: [member], layouts: [units, ...choice.alternatives], suggestedLayouts: []};
   return {group, member};
 }
