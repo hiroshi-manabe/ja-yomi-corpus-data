@@ -62,8 +62,9 @@ const optionalReading = /^(?:[wｗ]+|(?:[〇○◯零一二三四五六七八九
 export const circleSymbols = surface => /^(?:[〇○◯][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]*)+$/u.test(surface);
 export const allowsNoReading = surface => !circleSymbols(surface) && optionalReading.test(surface);
 
+const mixedAt = surface => /[@＠]/u.test(surface) && /[\p{L}\p{Nd}]/u.test(surface);
 export const requiresReading = surface => !circleSymbols(surface) && !allowsNoReading(surface) &&
-  (bearing(surface) || /[0-9０-９]/u.test(surface) && /\p{L}/u.test(surface));
+  (bearing(surface) || mixedAt(surface) || /[0-9０-９]/u.test(surface) && /\p{L}/u.test(surface));
 
 export function validReading(unit) {
   if (allowsNoReading(unit.surface)) return !unit.reading || kana.test(unit.reading);
@@ -83,7 +84,7 @@ export function validReading(unit) {
     let ok;
     if (kana.test(next)) {
       ok = j < unit.reading.length && anchorsMatch(next, unit.reading[j]) && match(i + 1, j + 1);
-    } else if (bearing(next)) {
+    } else if (bearing(next) || (next === "@" && mixedAt(written))) {
       ok = false;
       for (let end = j + 1; !ok && end <= unit.reading.length; end++) ok = match(i + 1, end);
     } else if (requiresReading(unit.surface) && /[0-9]/u.test(next)) {
@@ -95,7 +96,7 @@ export function validReading(unit) {
     memo.set(key, ok);
     return ok;
   }
-  if (!bearing(written) && ![...written.matchAll(anchor)].length) return false;
+  if (!bearing(written) && !mixedAt(written) && ![...written.matchAll(anchor)].length) return false;
   return match(0, 0);
 }
 
