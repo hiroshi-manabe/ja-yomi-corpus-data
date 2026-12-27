@@ -697,6 +697,11 @@ export function repeatedDefaults(doc, group) {
     .map(member => repeatedOperation(doc, group, member, group.defaultUnits, false));
 }
 
+// Keep stored votes and issue identifiers exact. Fold only active registrations.
+export function registrationKey(surface, reading) {
+  return JSON.stringify([surface.replace(/[A-Za-zＡ-Ｚａ-ｚ]/gu, c => c.normalize("NFKC").toLowerCase()), reading]);
+}
+
 export function candidateKey(entry) {
   return JSON.stringify([entry.surface, entry.reading]);
 }

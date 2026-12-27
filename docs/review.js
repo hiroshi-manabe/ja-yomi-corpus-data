@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
   rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=at-kana";
-import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSplit, candidateSplitState, candidateKey, registeredHeadwords, registrationStillUsed, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
+import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSplit, candidateSplitState, candidateKey, registrationKey, registeredHeadwords, registrationStillUsed, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=loop-review";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=latin-registration";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -906,7 +906,8 @@ function registrationForm(entry) {
 }
 
 function alreadyRegistered(entry, pairs = activeDictionaryPairs) {
-  return pairs.has(dictionaryKey(registrationForm(entry)));
+  const {lemma, reading} = registrationForm(entry);
+  return pairs.has(registrationKey(lemma, reading));
 }
 
 function dictionaryBadge(entry, text, editing) {
@@ -2171,7 +2172,7 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
       const known = doc.split_readings?.[unit.surface];
       const validEntry = () => /^[ァ-ヺー]+$/u.test(unit.reading ?? "") && validReading(unit);
       function updateRegistration() {
-        existing.hidden = !Array.isArray(known) || !known.includes(unit.reading);
+        existing.hidden = !known?.includes(unit.reading) && !activeDictionaryPairs.has(registrationKey(unit.surface, unit.reading));
         checkbox.disabled = !validEntry() && !checkbox.checked;
       }
       updateRegistration();
@@ -3556,7 +3557,7 @@ async function fetchIndex() {
   const previous = activeDictionaryPairs;
   activeDictionaryPairs = new Set((latestRevisions.dictionary_history ?? [])
     .filter(entry => !entry.disabled && entry.events?.some(({action}) => action === "registered" || action === "enabled"))
-    .map(entry => candidateKey(entry)));
+    .map(entry => registrationKey(entry.surface, entry.reading)));
   if (previous.size !== activeDictionaryPairs.size || [...previous].some(key => !activeDictionaryPairs.has(key))) {
     for (const row of reader.querySelectorAll(".sentence")) dictionaryRefreshers.get(row)?.(previous);
   }
