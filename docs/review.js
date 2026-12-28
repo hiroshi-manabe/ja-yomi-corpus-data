@@ -1273,7 +1273,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
   const bases = current?.ruby?.length ? current.ruby : control.displayed === unit.reading ? unit.ruby : [];
   const pieces = bases.length ? bases : [[0, chars.length, control.displayed]];
   const assigned = control.displayed && control.displayed === unit.reading;
-  const mismatch = assigned && unit.dictionary_mismatch;
+  const mismatch = assigned && (unit.dictionary_mismatch || unit.inflection_mismatch);
   const firstReading = assigned && firstReadingCue(doc, sentence, unit);
   const omission = assigned && readingOmissionCue(doc, sentence, unit);
   const readingCue = mismatch || firstReading || omission;
@@ -1292,7 +1292,10 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     else rt.textContent = reading ? hiragana(reading) : omitted ? "∅" : "―";
     if (readingCue && i === 0) {
       const reasons = [];
-      if (mismatch) reasons.push("辞書にない読み（辞書：" + mismatch.map(hiragana).join("、") + "）");
+      if (mismatch) {
+        const reason = unit.inflection_mismatch ? "辞書の活用形と合わない読み（候補：" : "辞書にない読み（辞書：";
+        reasons.push(reason + mismatch.map(hiragana).join("、") + "）");
+      }
       if (omission) reasons.push("1文字抜けの可能性" +
         (mismatch && omission.every(word => mismatch.includes(word)) ? "" : "（候補：" + omission.map(hiragana).join("、") + "）"));
       if (firstReading) {
@@ -2897,7 +2900,8 @@ function renderDocument(doc, tray = null, onlySentence = null) {
         note.rendaku_confirmed === false && note.span[0] === unit.start && note.span[1] === unit.end)) ||
       sentence.hiraganaLookalikes.size ||
       sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
-        unit.dictionary_mismatch || firstReadingCue(doc, sentence, unit) || readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
+        unit.dictionary_mismatch || unit.inflection_mismatch || firstReadingCue(doc, sentence, unit) ||
+        readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
         alwaysHighlightReading(unit, sentence.units));
     if (!row.classList.contains("skipped") && !hasReviewPoint && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
     line.append(label, text);
