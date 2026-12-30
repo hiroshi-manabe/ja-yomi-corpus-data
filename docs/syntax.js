@@ -1,7 +1,7 @@
 const kana = /^[ァ-ヺー]+$/u;
 const anchor = /[ァ-ヺー]/gu;
 // Keep each glyph as one ruby base even when NFKC expands it (e.g. ㍿).
-const compatibilitySymbol = /([㎜㎡℃℉№㈱㈲㈳㈶㈿㈻㈹㊑㊒㊓㊖㍿㋿㍻㍼㍽㍾㎝㎞㎥㏄ℓ〼])/u;
+const compatibilitySymbol = /([㎜㎡℃℉№㈱㈲㈳㈶㈿㈻㈹㈾㊑㊒㊓㊖㍿㋿㍻㍼㍽㍾㎝㎞㎥㏄ℓ〼])/u;
 const bearing = text => /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏]/u.test(text) || compatibilitySymbol.test(text);
 
 // Modernize historical kana in readings and visible anchors only. Keep the source spelling.
