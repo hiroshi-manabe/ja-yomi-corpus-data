@@ -1,12 +1,12 @@
 import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
   rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=parenthesized-markers";
 import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSplit, candidateSplitState, candidateKey, registrationKey, registeredHeadwords, registrationStillUsed, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
-  dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
+  dictionaryMismatch, dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=parenthesized-markers";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=live-reading-warnings";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -1273,7 +1273,7 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
   const bases = current?.ruby?.length ? current.ruby : control.displayed === unit.reading ? unit.ruby : [];
   const pieces = bases.length ? bases : [[0, chars.length, control.displayed]];
   const assigned = control.displayed && control.displayed === unit.reading;
-  const mismatch = assigned && (unit.dictionary_mismatch || unit.inflection_mismatch);
+  const mismatch = assigned && (dictionaryMismatch(unit, activeDictionaryPairs) || unit.inflection_mismatch);
   const firstReading = assigned && firstReadingCue(doc, sentence, unit);
   const omission = assigned && readingOmissionCue(doc, sentence, unit);
   const readingCue = mismatch || firstReading || omission;
@@ -2687,16 +2687,21 @@ function rendakuPanel(items) {
       section.append(line);
       if (open) {
         const full = renderDocument(doc, null, sentence.number);
-        for (const node of [full, ...full.querySelectorAll("[id]")]) node.id = "expanded-" + node.id;
-        for (const link of full.querySelectorAll('a[href^="#"]')) link.hash = "#expanded-" + link.hash.slice(1);
-        for (const node of full.querySelectorAll("[aria-controls]")) {
-          node.setAttribute("aria-controls", "expanded-" + node.getAttribute("aria-controls"));
-        }
+        full.id = "expanded-" + full.id;
+        prefixExpandedLinks(full);
         section.append(full);
       }
     }
   }
   return section;
+}
+
+function prefixExpandedLinks(full) {
+  for (const node of full.querySelectorAll("[id]")) node.id = "expanded-" + node.id;
+  for (const link of full.querySelectorAll('a[href^="#"]')) link.hash = "#expanded-" + link.hash.slice(1);
+  for (const node of full.querySelectorAll("[aria-controls]")) {
+    node.setAttribute("aria-controls", "expanded-" + node.getAttribute("aria-controls"));
+  }
 }
 
 function renderDocument(doc, tray = null, onlySentence = null) {
@@ -2862,93 +2867,120 @@ function renderDocument(doc, tray = null, onlySentence = null) {
       actions.prepend(editor);
       if (sentence.direct_edits) actions.append(element("small", String(sentence.direct_edits)));
     }
-    const footnotes = [];
-    const readingEditing = annotationEditing && !detail && !replacedText;
-    text.inert = editingText;
-    if (sentence.units && dictionaryJoins) {
-      text.append(renderDictionaryBoundaries(doc, sentence, readingEditing, footnotes, linked));
-    } else if (sentence.units && tentative && !completed) {
-      text.append(renderBoundaryReadings(doc, sentence, readingEditing, footnotes, linked));
-    } else if (sentence.units) {
-      let repeatEnd = 0;
-      for (const unit of sentence.units) {
-        if (unit.start < repeatEnd) continue;
-        const item = linked.get(sentence.number + ":" + unit.start);
-        if (item && !replacedText) {
-          repeatEnd = item.member.span[1];
-          text.append(renderRepeatedExpression(doc, sentence, item.group, item.member, item.number, footnotes,
-            readingEditing));
-        } else text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
-      }
-    } else if (tentative) {
-      text.append(renderTentativeBoundary(tentative, readingEditing, completed, sentence));
-    } else {
-      text.append(renderSourceText(sourceText, 0, sentence));
-    }
-    const showDictionary = () => dictionaryNotes(dictionaryEntries, text, annotationEditing,
-      entry => annotationEditing && !replacedText && candidateSplitState(doc, sentence, entry, edits));
-    let dictionary = showDictionary();
-    const repeatedPoint = sentence.units?.some(unit => {
-      const item = linked.get(sentence.number + ":" + unit.start);
-      return item && (item.member.edit || (!item.group.contextual && item.group.layouts.length > 1));
-    });
-    const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence)
-      .some(([, op]) => isReviewRangeEdit(op.op) || ["split_dictionary_candidate", "split_reading"].includes(op.op));
-    const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
-      splitSuggestions || dictionaryJoins ||
-      editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.some(note => !note.rendaku_confirmed && !checks.some(({unit}) =>
-        note.rendaku_confirmed === false && note.span[0] === unit.start && note.span[1] === unit.end)) ||
-      sentence.hiraganaLookalikes.size ||
-      sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
-        unit.dictionary_mismatch || unit.inflection_mismatch || firstReadingCue(doc, sentence, unit) ||
-        readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
-        alwaysHighlightReading(unit, sentence.units));
-    if (!row.classList.contains("skipped") && !hasReviewPoint && (completed || sentence.status !== "boundary_review") && !sentence.detail?.length) row.classList.add("unchanged");
     line.append(label, text);
     if (actions) line.append(actions);
     row.append(line);
-    if (splitSuggestions && !replacedText && !row.classList.contains("skipped")) {
-      footnotes.unshift(...provisionalBFootnotes(sentence, text, doc.state));
-    }
-    for (const status of new Set([sentence.status, annotationStatus])) {
-      if (!notes[status] || (completed && status === "boundary_review")) continue;
-      const tentative = status === "boundary_review" && sentence.tentative_boundary;
-      const qualifier = tentative?.source_recheck === "ok" ? "（原文の再確認では問題なし・暫定の区切り）" :
-        tentative ? "（暫定の区切り）" : "";
-      const reason = status === "skip_source" && (sentence.source_skip_note ?? index.source_skip_notes?.[sentence.number]);
-      row.append(element("p", notes[status] + qualifier + (reason ? " — " + reason : ""), "sentence-note"));
-    }
-    const replacement = replacedText && edits.get(editKey);
-    if (replacement && !firstMissingRuby({...doc, sentences: [sentence]}, [replacement])) {
-      for (const warning of text.querySelectorAll(".missing-ruby")) warning.classList.remove("missing-ruby");
-    }
-    if (text.classList.contains("missing-ruby") || text.querySelector(".missing-ruby")) {
-      row.append(element("p", "読み未取得 · 読みを入れるか、詳細処理・スキップ・除外を指定してください。", "sentence-note missing-ruby-note"));
-    }
-    const sharedReadings = [...new Set((sentence.units ?? []).map(unit => unit.repeated_reading).filter(Boolean))];
-    if (sharedReadings.length) {
-      row.append(element("p", "連動グループの読みを割り振れませんでした（" + sharedReadings.join("、") + "）。",
-        "sentence-note"));
-    }
-    for (const {word, start, end, anchor} of sentence.readingPoints) {
-      footnotes.push({span: [start, end], anchor, note_ja: `${word}：${readingConventions.get(word)}`});
-    }
-    for (const item of detailedSearch) {
-      footnotes.push({...item, anchor: detailSearchAnchors.get(item.span[1])});
-    }
-    row.append(...renderReadingFootnotes(sentence, text,
-      footnotes.concat(knownNameFootnotes(sentence, text), unverifiedNameFootnotes(sentence, text),
-        savedSearchFootnotes(sentence, text))));
-    if (dictionary) {
-      row.append(dictionary);
-      const candidates = dictionaryEntries.filter(entry => ["candidate", "proposed"].includes(entry.kind));
-      if (candidates.length) dictionaryRefreshers.set(row, previous => {
-        if (!candidates.some(entry => alreadyRegistered(entry, previous) !== alreadyRegistered(entry))) return;
-        const updated = showDictionary();
-        dictionary.replaceWith(updated);
-        dictionary = updated;
+    // Rebuild the linked ruby, numbered footnotes and badges together. Keep live editors in place.
+    let displayedNotes = [];
+    function renderAnnotations(collectRendaku = false) {
+      const feedback = document.createDocumentFragment();
+      text.replaceChildren();
+      const footnotes = [];
+      const readingEditing = annotationEditing && !detail && !replacedText;
+      text.inert = editingText;
+      if (sentence.units && dictionaryJoins) {
+        text.append(renderDictionaryBoundaries(doc, sentence, readingEditing, footnotes, linked));
+      } else if (sentence.units && tentative && !completed) {
+        text.append(renderBoundaryReadings(doc, sentence, readingEditing, footnotes, linked));
+      } else if (sentence.units) {
+        let repeatEnd = 0;
+        for (const unit of sentence.units) {
+          if (unit.start < repeatEnd) continue;
+          const item = linked.get(sentence.number + ":" + unit.start);
+          if (item && !replacedText) {
+            repeatEnd = item.member.span[1];
+            text.append(renderRepeatedExpression(doc, sentence, item.group, item.member, item.number, footnotes,
+              readingEditing));
+          } else text.append(renderReadingSplit(doc, sentence, unit, readingEditing, footnotes));
+        }
+      } else if (tentative) {
+        text.append(renderTentativeBoundary(tentative, readingEditing, completed, sentence));
+      } else {
+        text.append(renderSourceText(sourceText, 0, sentence));
+      }
+      const dictionary = dictionaryNotes(dictionaryEntries, text, annotationEditing,
+        entry => annotationEditing && !replacedText && candidateSplitState(doc, sentence, entry, edits));
+      const repeatedPoint = sentence.units?.some(unit => {
+        const item = linked.get(sentence.number + ":" + unit.start);
+        return item && (item.member.edit || (!item.group.contextual && item.group.layouts.length > 1));
       });
+      const markedForDetail = annotationEditing && sentenceAnnotationEdits(doc, sentence)
+        .some(([, op]) => isReviewRangeEdit(op.op) || ["split_dictionary_candidate", "split_reading"].includes(op.op));
+      const hasReviewPoint = markedForDetail || repeatedPoint || restoring || sentence.unskipped || withdrawnAdditions.size || dictionary?.querySelector(".dictionary-candidate") ||
+        splitSuggestions || dictionaryJoins ||
+        editingText || replacedText || missingWithoutUnits || sentence.readingPoints.length || sentence.search_evidence?.some(note => !note.rendaku_confirmed && !checks.some(({unit}) =>
+          note.rendaku_confirmed === false && note.span[0] === unit.start && note.span[1] === unit.end)) ||
+        sentence.hiraganaLookalikes.size ||
+        sentence.units?.some(unit => unit.changes.length || unit.review.length || missingRequiredRuby(unit) ||
+          dictionaryMismatch(unit, activeDictionaryPairs) || unit.inflection_mismatch || firstReadingCue(doc, sentence, unit) ||
+          readingOmissionCue(doc, sentence, unit) || unit.web_evidence ||
+          alwaysHighlightReading(unit, sentence.units));
+      row.classList.toggle("unchanged", !row.classList.contains("skipped") && !hasReviewPoint &&
+        (completed || sentence.status !== "boundary_review") && !sentence.detail?.length);
+      if (splitSuggestions && !replacedText && !row.classList.contains("skipped")) {
+        footnotes.unshift(...provisionalBFootnotes(sentence, text, doc.state));
+      }
+      for (const status of new Set([sentence.status, annotationStatus])) {
+        if (!notes[status] || (completed && status === "boundary_review")) continue;
+        const tentative = status === "boundary_review" && sentence.tentative_boundary;
+        const qualifier = tentative?.source_recheck === "ok" ? "（原文の再確認では問題なし・暫定の区切り）" :
+          tentative ? "（暫定の区切り）" : "";
+        const reason = status === "skip_source" && (sentence.source_skip_note ?? index.source_skip_notes?.[sentence.number]);
+        feedback.append(element("p", notes[status] + qualifier + (reason ? " — " + reason : ""), "sentence-note"));
+      }
+      const replacement = replacedText && edits.get(editKey);
+      if (replacement && !firstMissingRuby({...doc, sentences: [sentence]}, [replacement])) {
+        for (const warning of text.querySelectorAll(".missing-ruby")) warning.classList.remove("missing-ruby");
+      }
+      if (text.classList.contains("missing-ruby") || text.querySelector(".missing-ruby")) {
+        feedback.append(element("p", "読み未取得 · 読みを入れるか、詳細処理・スキップ・除外を指定してください。", "sentence-note missing-ruby-note"));
+      }
+      const sharedReadings = [...new Set((sentence.units ?? []).map(unit => unit.repeated_reading).filter(Boolean))];
+      if (sharedReadings.length) {
+        feedback.append(element("p", "連動グループの読みを割り振れませんでした（" + sharedReadings.join("、") + "）。",
+          "sentence-note"));
+      }
+      for (const {word, start, end, anchor} of sentence.readingPoints) {
+        footnotes.push({span: [start, end], anchor, note_ja: `${word}：${readingConventions.get(word)}`});
+      }
+      for (const item of detailedSearch) {
+        footnotes.push({...item, anchor: detailSearchAnchors.get(item.span[1])});
+      }
+      feedback.append(...renderReadingFootnotes(sentence, text,
+        footnotes.concat(knownNameFootnotes(sentence, text), unverifiedNameFootnotes(sentence, text),
+          savedSearchFootnotes(sentence, text))));
+      if (dictionary) feedback.append(dictionary);
+      if (row.id.startsWith("expanded-")) {
+        prefixExpandedLinks(text);
+        prefixExpandedLinks(feedback);
+      }
+      for (const note of displayedNotes) note.remove();
+      displayedNotes = [...feedback.children];
+      line.after(feedback);
+      for (const check of checks) {
+        const {unit, group} = check;
+        const box = [...text.querySelectorAll(".unit")].find(b => b.reviewUnit?.start === unit.start && b.reviewUnit.end === unit.end);
+        const control = box?.readingControl;
+        if (!control?.clear || !control.choices.includes(unit.reading)) {
+          row.classList.remove("unchanged");
+          box?.classList.add("stage-change");
+          continue;
+        }
+        if (!collectRendaku) continue;
+        const variants = [unit.reading, ...control.choices.filter(r => r && r !== unit.reading &&
+          group.includes(r[0]) && r.slice(1) === unit.reading.slice(1))];
+        tray.push({...check, control, variants});
+      }
     }
+    renderAnnotations(true);
+    const candidates = dictionaryEntries?.filter(entry => ["candidate", "proposed"].includes(entry.kind));
+    const mismatches = sentence.units?.filter(unit => unit.dictionary_mismatch);
+    if (candidates?.length || mismatches?.length) dictionaryRefreshers.set(row, previous => {
+      if (candidates?.some(entry => alreadyRegistered(entry, previous) !== alreadyRegistered(entry)) ||
+          mismatches?.some(unit => dictionaryMismatch(unit, previous) !== dictionaryMismatch(unit, activeDictionaryPairs))) {
+        renderAnnotations();
+      }
+    });
     if (detailTarget) {
       const scope = doc.number + ":" + sentence.number;
       const commenting = Boolean(edits.get(scope + ":review-comment")?.comment);
@@ -3013,19 +3045,6 @@ function renderDocument(doc, tray = null, onlySentence = null) {
     }
     if (editing && !detail && (editors.has(editKey) || edits.get(editKey)?.units)) row.append(editorView(doc, sentence));
     if (onlySentence !== null) return row;
-    for (const check of checks) {
-      const {unit, group} = check;
-      const box = [...text.querySelectorAll(".unit")].find(b => b.reviewUnit?.start === unit.start && b.reviewUnit.end === unit.end);
-      const control = box?.readingControl;
-      if (!control?.clear || !control.choices.includes(unit.reading)) {
-        row.classList.remove("unchanged");
-        box?.classList.add("stage-change");
-        continue;
-      }
-      const variants = [unit.reading, ...control.choices.filter(r => r && r !== unit.reading &&
-        group.includes(r[0]) && r.slice(1) === unit.reading.slice(1))];
-      tray.push({...check, control, variants});
-    }
     section.append(row);
   }
   return section;

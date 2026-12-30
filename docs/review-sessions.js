@@ -702,6 +702,13 @@ export function registrationKey(surface, reading) {
   return JSON.stringify([surface.replace(/[A-Za-zＡ-Ｚａ-ｚ]/gu, c => c.normalize("NFKC").toLowerCase()), reading]);
 }
 
+// The document can predate a registration. Keep its original cue for a later deactivation.
+export function dictionaryMismatch(unit, pairs) {
+  if (unit.dictionary_mismatch && !pairs.has(registrationKey(unit.surface, unit.reading))) {
+    return unit.dictionary_mismatch;
+  }
+}
+
 export function candidateKey(entry) {
   return JSON.stringify([entry.surface, entry.reading]);
 }
