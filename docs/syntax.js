@@ -4,8 +4,9 @@ const anchor = /[ァ-ヺー]/gu;
 const compatibilitySymbol = /([㎜㎡℃℉№㈱㈲㈳㈶㈿㈻㈹㊑㊒㊓㊖㍿㋿㍻㍼㍽㍾㎝㎞㎥㏄ℓ〼])/u;
 const bearing = text => /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏]/u.test(text) || compatibilitySymbol.test(text);
 
+// Modernize historical kana in readings and visible anchors only. Keep the source spelling.
 export const katakana = value => value.normalize("NFKC").replace(/[ぁ-ゖ]/gu,
-  character => String.fromCodePoint(character.codePointAt(0) + 0x60));
+  character => String.fromCodePoint(character.codePointAt(0) + 0x60)).replaceAll("ヰ", "イ").replaceAll("ヱ", "エ");
 export const hiragana = value => value.replace(/[ァ-ヶ]/gu,
   character => String.fromCodePoint(character.codePointAt(0) - 0x60));
 export const surfaceText = units => units.map(unit => unit.surface).join("");
