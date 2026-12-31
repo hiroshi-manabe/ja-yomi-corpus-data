@@ -1,4 +1,4 @@
-import {circleSymbols, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=parenthesized-markers";
+import {circleSymbols, digitRun, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=numeric-ruby";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
@@ -220,18 +220,21 @@ export function candidateSplitState(doc, row, entry, edits) {
 export function selectCandidateReading(split, i, reading) {
   const {allocated = split.units, ...action} = split;
   action.units = split.units.map((part, index) => index === i ? {...part, reading} : part);
-  if (action.units.some((part, index) => part.reading !== allocated[index].reading)) action.allocated = allocated;
+  // Showing the original sound of the digits preserves the full candidate reading.
+  const baseline = digitRun(action.units[i].surface)
+    ? allocated.map((part, index) => index === i ? action.units[i] : part) : allocated;
+  if (action.units.some((part, index) => part.reading !== baseline[index].reading)) action.allocated = baseline;
   return action;
 }
 
-export function allocateCandidateSplit(unit, cuts, reading, words) {
+export function allocateCandidateSplit(unit, cuts, reading, words, history) {
   const chars = [...unit.surface];
   const edges = [0, ...cuts, chars.length];
   const surfaces = cuts.concat(chars.length).map((end, i) => chars.slice(edges[i], end).join(""));
   const reference = unit.split_suggestions?.find(option =>
     option.units.map(part => part.reading ?? "").join("") === reading &&
     option.units.map(part => part.surface).join("") === unit.surface)?.units ?? [{surface: unit.surface, reading}];
-  const readings = allocateRangeReadings(surfaces, reference, words);
+  const readings = allocateRangeReadings(surfaces, reference, words, null, history);
   return readings && surfaces.map((surface, i) => ({surface, reading: readings[i]}));
 }
 
@@ -432,7 +435,7 @@ export function replaySession(session, index, docs, previousDocs = new Map()) {
 
 // Use attested layouts as defaults and retain the sentence’s explicit split suggestions.
 export function repeatedGroup(doc, group, edits) {
-  const members = group.occurrences.flatMap(([sentence, start, end]) => {
+  const members = (digitRun(group.surface) ? [] : group.occurrences).flatMap(([sentence, start, end]) => {
     const row = sentenceIn(doc, sentence);
     const units = row?.units?.filter(u => u.start < end && start < u.end);
     const eligible = row?.status === "draft" || (row?.status === "boundary_review" && row.tentative_boundary);

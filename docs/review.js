@@ -1,12 +1,12 @@
-import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, hiragana, indexedSearch, katakana, parseUnits, printUnits,
-  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=parenthesized-markers";
+import {alwaysHighlightReading, allocateRangeReadings, allowsNoReading, digitRun, hiragana, indexedSearch, katakana, parseUnits, printUnits,
+  rememberRangeReadings, repartitionDetail, requiresReading, searchMatcher, surfaceText, validReading} from "./syntax.js?v=numeric-ruby";
 import {insideNamePart, nameDisplay, selectCandidateReading, allocateCandidateSplit, candidateSplitState, candidateKey, registrationKey, registeredHeadwords, registrationStillUsed, dictionaryDeclineVersion, dictionaryEntryVersion, dictionaryHistoryVersions,
   dictionaryMismatch, dictionaryPendingVersion, dictionaryVotes, editReplayBase, editorReplayEdit, freezeDictionaryVotes,
   firstMissingRuby, isAnnotationEdit, isDictionaryCandidateUnit, isReviewRangeEdit, missingRequiredRuby, reviewMarkOperation,
   openSessionStore, prepareSubmission, readingAdditionMatches, readingSplits, readingSplitEdit, splitOffsets,
   reconcileSubmissions, replaySession, restoredSentence, staleDocuments, votingDocuments,
   learnedBoundaryGroup, linkedLayoutAtCuts, linkedMembers, numberedGroups, rejoinRepeated, repeatedChanges, repeatedDefaults, repeatedGroup, repeatedReadingCandidates, repeatedReviewOffsets, repeatedUnits, toggleRepeatedReview,
-  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=live-reading-warnings";
+  pendingReturn, returnedReviewState, returnedScope, returnedSession, reviewMarkKey, submissionReservation} from "./review-sessions.js?v=numeric-ruby";
 
 const $ = id => document.getElementById(id);
 const reader = $("reader");
@@ -817,6 +817,9 @@ function renderIndex() {
   if (paged) searchPage = currentPage;
   const visible = paged ? entries.slice(currentPage * perPage, (currentPage + 1) * perPage) : entries;
   const numbers = $("numbers");
+  const currentQueue = mode === "in-progress" ? queue : "";
+  const queueScrollTop = currentQueue && numbers.dataset.renderedQueue === currentQueue ? numbers.scrollTop : 0;
+  numbers.dataset.renderedQueue = currentQueue;
   numbers.classList.toggle("completed-numbers", mode === "completed");
   numbers.classList.toggle("scrollable-numbers", scrollable);
   numbers.replaceChildren(...visible.map(doc => {
@@ -857,7 +860,7 @@ function renderIndex() {
     node.setAttribute("aria-pressed", selected.has(doc.number));
     return node;
   }));
-  numbers.scrollTop = scrollable ? completedScrollTop : 0;
+  numbers.scrollTop = scrollable ? completedScrollTop : queueScrollTop;
   $("pagination").hidden = !paged || pages < 2;
   $("page-number").textContent = (currentPage + 1) + " / " + pages;
   $("prev-page").disabled = currentPage === 0;
@@ -1334,7 +1337,8 @@ function renderUnit(doc, sentence, unit, editing, footnotes, markers = [],
     const description = chars.slice(start, stop).join("") + "・" +
       (control.displayed ? hiragana(control.displayed) + " " + position + "/" + control.choices.length :
         control.cleared ? "詳細処理に送る" : omitted ? "読みなし" : "読み未取得");
-    trigger.title = [description, box.title, control.scope,
+    const digitHint = omitted && digitRun(unit.surface) && control.choices.find(Boolean);
+    trigger.title = [description, digitHint && "候補 " + hiragana(digitHint), box.title, control.scope,
       control.clear ? "クリックで変更、長押しで消去" : "クリックで読みを切り替え"].filter(Boolean).join(" · ");
     trigger.setAttribute("aria-label", trigger.title);
     if (control.cleared || control.edited || edits.has(control.key)) ruby.classList.add(control.cleared ? "cleared" : "edited");
@@ -1655,34 +1659,46 @@ function renderCandidateSplit(doc, sentence, unit, editing, footnotes) {
   }
   const fragment = document.createDocumentFragment();
   const edges = [0, ...active, chars.length];
+  // Recover only what the original reading assigned to these exact digit spans.
+  // Recompute from the saved cuts so older sessions get the same choices.
+  const history = {};
+  if (split.units?.some(part => digitRun(part.surface))) {
+    allocateCandidateSplit(unit, active, reading, doc.split_readings ?? {}, history);
+  }
   for (const [i, end] of edges.slice(1).entries()) {
     const start = edges[i];
     if (start) fragment.append(marker(start));
     const surface = chars.slice(start, end).join("");
     const assigned = split.units?.[i]?.reading ?? null;
     const markers = marks.filter(cut => start < cut && cut < end).map(cut => ({cut: cut - start, node: marker(cut)}));
-    const target = Boolean(assigned && requiresReading(surface));
-    const ruby = target ? [[0, end - start, assigned]] : [];
+    const numeric = history.numbers?.[start + ":" + end];
+    const target = Boolean(numeric || assigned && requiresReading(surface));
+    const ruby = target && assigned ? [[0, end - start, assigned]] : [];
     const part = {surface, start: unit.start + start, end: unit.start + end,
       reading: assigned, ruby, choices: [], target, changes: ["Boundary correction"], review: []};
     const editable = canToggle && Boolean(split.units);
     const original = split.allocated?.[i].reading ?? assigned;
-    const choices = target ? orderedReadingChoices({surface, reading: original,
+    const choices = numeric ? [null, numeric] : target ? orderedReadingChoices({surface, reading: original,
       choices: [...new Set([original, ...(doc.split_readings?.[surface] ?? []), assigned])].map(reading => ({reading}))
     }) : [];
     const focus = key + ":part:" + start;
     const marked = split.marks?.some(([a]) => a === part.start) ?? false;
     function toggle(reading) {
-      const {marks = [], ...action} = target && reading ? selectCandidateReading(split, i, reading) : split;
-      const next = marked || (target && reading) ? marks.filter(([a]) => a !== part.start) : [...marks, [part.start, part.end]];
+      const select = target && reading !== undefined;
+      const {marks = [], ...action} = select ? selectCandidateReading(split, i, reading) : split;
+      const next = marked || select ? marks.filter(([a]) => a !== part.start) : [...marks, [part.start, part.end]];
       if (next.length) action.marks = next.sort(([a], [b]) => a - b);
       record(key, action);
       draw(target ? focus + ":0" : focus);
     }
     const label = surface + (marked ? "の詳細処理を取り消す" : "を詳細処理に送る");
     const node = renderUnit(doc, sentence, part, editable && target, footnotes, markers, () => ({
-      key: focus, choices, edited: assigned !== original, cleared: marked, displayed: marked ? null : assigned,
-      next: () => toggle(choices[marked ? 0 : choices.indexOf(assigned) + 1]),
+      key: focus, choices, edited: numeric ? Boolean(assigned) : assigned !== original, cleared: marked, displayed: marked ? null : assigned,
+      next: () => {
+        if (numeric && marked) return toggle(assigned);
+        const next = marked ? 0 : choices.indexOf(assigned) + 1;
+        toggle(choices[numeric ? next % choices.length : next]);
+      },
       clear: marked ? undefined : () => toggle(),
     }));
     if (editable && reviewMarkOperation(part)) bindMarkButton(node, focus, marked, label, toggle);
@@ -1698,6 +1714,14 @@ function visibleSplits(doc, sentence, unit) {
   return options.filter(option => option.required || option.kind === "provisional_b" ||
     edit?.choice === option.choice ||
     !splitOffsets(option.parts).some(cut => insideNamePart(sentence, unit.start + cut)));
+}
+
+// The B partition carries the complete dictionary reading. The review of this
+// occurrence starts with the digits blank and records an opt-in separately.
+function provisionalPart(part, reading = part.reading) {
+  if (!reading || !digitRun(part.surface)) return part;
+  return {...part, target: true, reading: null, ruby: [], choices: [{reading: null, ruby: []},
+    {reading, ruby: [[0, [...part.surface].length, reading]]}]};
 }
 
 function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
@@ -1766,9 +1790,11 @@ function renderReadingSplit(doc, sentence, unit, editing, footnotes) {
     if (offset) fragment.append(marker(split, true, offset));
     const start = unit.start + offset;
     const end = start + [...part.surface].length;
-    fragment.append(renderUnit(doc, sentence, {...part, start, end, target: part.target ?? Boolean(part.ruby?.length),
+    const piece = {...part, start, end, target: part.target ?? Boolean(part.ruby?.length),
       ruby: part.ruby ?? [], choices: part.choices ?? [], changes: ["Boundary correction"],
-      review: split.kind === "missing_kana_number" ? [] : unit.review, layout}, editing, footnotes, markers));
+      review: split.kind === "missing_kana_number" ? [] : unit.review, layout};
+    fragment.append(renderUnit(doc, sentence, split.kind === "provisional_b" ? provisionalPart(piece) : piece,
+      editing, footnotes, markers));
   }
   return fragment;
 }
@@ -2089,6 +2115,9 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
   const local = editors.get(key);
   const draft = local?.units ? local : {units, reference: structuredClone(units), history: local?.history ?? rememberRangeReadings(original),
     register: saved?.register ?? []};
+  if (originalReading && !draft.history.numbers && original.some(u => digitRun(u.surface))) {
+    allocateRangeReadings(original.map(u => u.surface), [{reading: originalReading}], doc.split_readings ?? {}, null, draft.history);
+  }
   if (!saved && !editors.has(key) && preferred && preferred.join("") === chars.join("") &&
       JSON.stringify(preferred) !== JSON.stringify(original.map(unit => unit.surface))) {
     draft.units = repartitionDetail(preferred, original, original, draft.history, doc.split_readings ?? {}).units;
@@ -2170,6 +2199,25 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
       field.value = unit.reading ?? "";
       if (allowsNoReading(unit.surface)) field.placeholder = "読みなし";
       field.setAttribute("aria-label", unit.surface + " の読み");
+      label.append(field);
+      item.append(label);
+      rows.append(item);
+      const numeric = digitRun(unit.surface);
+      field.addEventListener("input", () => {
+        unit.reading = katakana(field.value.trim()) || null;
+        if (!numeric) updateRegistration();
+        saveRange();
+      });
+      if (numeric) {
+        const offset = (range[0] - span[0]) + ":" + (range[1] - span[0]);
+        const recovered = draft.history.numbers?.[offset] ?? draft.history.parts[offset];
+        if (recovered) item.append(button(hiragana(recovered), () => {
+          unit.reading = unit.reading === recovered ? null : recovered;
+          field.value = unit.reading ?? "";
+          saveRange();
+        }, unit.surface + " の元の読みと読みなしを切り替え"));
+        continue;
+      }
       const registration = element("label");
       const checkbox = element("input");
       checkbox.type = "checkbox";
@@ -2183,20 +2231,13 @@ function detailRangeEditor(doc, sentence, {span, preferred_surfaces: preferred, 
         checkbox.disabled = !validEntry() && !checkbox.checked;
       }
       updateRegistration();
-      field.addEventListener("input", () => {
-        unit.reading = katakana(field.value.trim()) || null;
-        updateRegistration();
-        saveRange();
-      });
       checkbox.addEventListener("change", () => {
         draft.register = draft.register.filter(registered => !matches(registered));
         if (checkbox.checked) draft.register.push(range);
         saveRange();
       });
-      label.append(field);
       registration.append(checkbox, document.createTextNode(" 辞書登録"));
-      item.append(label, registration, existing);
-      rows.append(item);
+      item.append(registration, existing);
     }
     box.append(markers, rows, element("small", "元の読み " +
       (originalReading ?? original.map(unit => unit.reading ?? "").join(""))),
@@ -2447,6 +2488,7 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const node = button(active ? "/" : "=", () => {
       // A linked layout's visible kana offsets omit the sound of standalone digits.
       if (!group.contextual && /[0-9０-９]/u.test(group.surface)) {
+        if (group.provisional && layout) return save(layout, focus);
         const edges = [0, ...proposed, [...group.surface].length];
         const surfaces = edges.slice(1).map((end, i) => [...group.surface].slice(edges[i], end).join(""));
         const history = rememberRangeReadings(units, structuredClone(member.edit?.linkedHistory));
@@ -2498,12 +2540,18 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
     const matching = choices.find(layout => groupLayouts(layout) === groupLayouts(units) && layout[i].reading === part.reading)
       ?? layoutAtCuts(currentCuts);
     const template = matching?.[i]?.reading === part.reading ? matching[i] : undefined;
-    const target = source?.target ?? template?.target ?? requiresReading(part.surface);
+    const numeric = !group.provisional && digitRun(part.surface) &&
+      (member.edit?.linkedHistory?.numbers?.[offset + ":" + (end - member.span[0])] || part.reading);
+    const target = Boolean(numeric) || (source?.target ?? template?.target ?? requiresReading(part.surface));
     const reference = group.defaultUnits ?? member.units;
     const preferred = reference.find(unit => unit.start - reference[0].start === offset &&
       unit.end - reference[0].start === end - member.span[0])?.reading;
     const candidates = repeatedReadingCandidates(matching ? [...choices, matching] : choices,
       offset, end - member.span[0], preferred);
+    if (numeric) {
+      candidates.preferred = null;
+      candidates.choices = [{reading: null}, {reading: numeric}];
+    }
     const unit = {...source, ...part, start, end, target, choices: candidates.choices,
       ruby: source?.ruby ?? template?.ruby ?? [], changes: source?.changes ?? [], review: source?.review ?? []};
     const markers = alternatives.filter(cut => offset < cut && cut < end - member.span[0] &&
@@ -2515,8 +2563,9 @@ function renderRepeatedExpression(doc, sentence, group, member, number, footnote
       // A linked choice must be valid at every occurrence.
       if (!currentCuts.length) unit.choices = source.choices.filter(choice => peers.every(peer =>
         peer.units[0].choices.some(option => option.reading === choice.reading)));
-      content.append(renderUnit(doc, sentence, unit, editing, footnotes, markers,
-        indexAt => readingChoice(doc, sentence, unit, indexAt, peers), peers));
+      const piece = provisionalPart(unit, part.reading ?? matching?.[i]?.reading);
+      content.append(renderUnit(doc, sentence, piece, editing, footnotes, markers,
+        indexAt => readingChoice(doc, sentence, piece, indexAt, peers), peers));
       offset = end - member.span[0];
       if (currentCuts.includes(offset)) content.append(marker(offset));
       continue;

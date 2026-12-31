@@ -61,7 +61,8 @@ function anchorsMatch(visible, pronounced) {
 const optionalReading = /^(?:[wｗ]+|(?:[〇○◯零一二三四五六七八九壱弐参壹貳參][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]*){2,})$/u;
 
 export const circleSymbols = surface => /^(?:[〇○◯][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]*)+$/u.test(surface);
-export const allowsNoReading = surface => !circleSymbols(surface) && optionalReading.test(surface);
+export const digitRun = surface => /^[0-9０-９]+$/u.test(surface);
+export const allowsNoReading = surface => digitRun(surface) || (!circleSymbols(surface) && optionalReading.test(surface));
 
 const mixedAt = surface => /[@＠]/u.test(surface) && /[\p{L}\p{Nd}]/u.test(surface);
 export const requiresReading = surface => !circleSymbols(surface) && !allowsNoReading(surface) &&
@@ -150,7 +151,7 @@ export function repartitionDetail(surfaces, reference, original, history, words)
     const end = start + [...surface].length;
     const key = start + ":" + end;
     start = end;
-    return {fixed: current.cuts[joined][end], unchanged: numericOptions(surface) ? null : current.parts[key],
+    return {fixed: current.cuts[joined][end], unchanged: digitRun(surface) ? history?.parts[key] ?? null : current.parts[key],
       remembered: history?.cuts[joined]?.[end], edited: history?.parts[key],
       originalCut: initial.cuts[joined]?.[end], original: initial.parts[key]};
   });
@@ -163,7 +164,7 @@ export function repartitionDetail(surfaces, reference, original, history, words)
   const units = surfaces.map((surface, i) => ({surface, reading: hints[i].unchanged || literal[i]}));
   const missing = literal.flatMap((reading, i) => reading ? [] : [i]);
   // A single digit run between known kana can absorb any pronunciation (e.g. 21).
-  // Keep that sound locally for rejoining, never as ruby on the number.
+  // Offer that sound for this span without selecting it automatically.
   if (surfaces.length > 1 && missing.length === 1 && numericOptions(surfaces[missing[0]])) {
     const i = missing[0];
     const left = literal.slice(0, i).join(""), right = literal.slice(i + 1).join("");
@@ -178,13 +179,13 @@ export function repartitionDetail(surfaces, reference, original, history, words)
 }
 
 // Keep in sync with numeric_split_options in apply_yomi_review_issue.py.
-// An isolated digit has no ruby, but can consume kana from a larger word.
+// An isolated digit has no ruby by default, but can consume kana from a larger word.
 const numberForms = ["ゼロ レイ", "イチ イッ ワン", "ニ ツー トゥー", "サン スリー", "ヨン ヨ シ フォー", "ゴ ファイブ",
   "ロク ロッ シックス", "ナナ シチ セブン", "ハチ ハッ エイト", "キュウ ク ナイン", "ジュウ ジュッ ジッ テン"];
 
 function numericOptions(surface) {
   const digits = surface.normalize("NFKC");
-  if (!/^[0-9０-９]+$/u.test(surface)) return null;
+  if (!digitRun(surface)) return null;
   const forms = /^(?:[0-9]|10)$/.test(digits) ? numberForms[Number(digits)] :
     digits === "100" ? "ヒャク ヒャッ" : digits === "1000" ? "セン" :
     /^[2-9]0$/.test(digits) ? numberForms[digits[0]].split(" ")[0] + "ジュウ" : "";
@@ -214,8 +215,7 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null, 
   const memo = new Map();
   const base = surfaces.length + 1;
   const numeric = surfaces.map(numericOptions);
-  // Try the prepared nonnumeric parts first. A single digit run can then
-  // retain its original sound for rejoining without displaying numeric ruby.
+  // If the other parts are known, the remaining kana belong to the single digit run.
   let prepared = numeric.filter(Boolean).length === 1 && surfaces.length > 1;
   function solve(i, offset) {
     if (i === surfaces.length) return offset === joined.length ? {score: 0, ways: 1, readings: []} : null;
@@ -225,13 +225,14 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null, 
     const known = words[surface] ?? words[surface.normalize("NFKC")] ?? [];
     const hint = hints?.[i];
     const numbers = numeric[i];
+    const literal = prepared && !numbers ? katakana(surface) : "";
     let best = null;
     const first = Math.max(offset, hint?.fixed ?? offset), last = hint?.fixed ?? joined.length;
     for (let end = first; end <= last; end++) {
       const reading = joined.slice(offset, end) || null;
       if (numbers) {
-        if (!prepared && !numbers.includes(reading || "")) continue;
-      } else if (prepared && !known.includes(reading)) {
+        if (!prepared && !numbers.includes(reading || "") && hint?.edited !== reading) continue;
+      } else if (prepared && !known.includes(reading) && !(reading === literal && kana.test(literal))) {
         continue;
       } else if (!validReading({surface, reading}) ||
           (!reading && /[\p{Script=Katakana}\p{Script=Hiragana}ー]/u.test(surface))) continue;
@@ -265,7 +266,8 @@ export function allocateRangeReadings(surfaces, reference, words, hints = null, 
     start = end;
     if (!numeric[i]) return reading;
     if (history) (history.numbers ??= {})[key] = reading;
-    return null;
+    // Preserve a reviewer-selected reading only at the same source span.
+    return reading && history?.parts?.[key] === reading ? reading : null;
   });
 }
 
