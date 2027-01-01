@@ -1,5 +1,5 @@
 const kana = /^[ァ-ヺー]+$/u;
-const anchor = /[ァ-ヺー]/gu;
+const anchor = /^[ぁ-ゖァ-ヺー]$/u;
 // Keep each glyph as one ruby base even when NFKC expands it (e.g. ㍿).
 const compatibilitySymbol = /([㎜㎡℃℉№㈱㈲㈳㈶㈿㈻㈹㈾㊑㊒㊓㊖㍿㋿㍻㍼㍽㍾㎝㎞㎥㏄ℓ〼])/u;
 const bearing = text => /[\p{Script=Han}\p{Script=Latin}\p{Script=Greek}㎏]/u.test(text) || compatibilitySymbol.test(text);
@@ -52,8 +52,9 @@ export function parseUnits(input) {
 }
 
 function anchorsMatch(visible, pronounced) {
+  if (visible === "ヶ" || visible === "ケ") return "ヶケガカコ".includes(pronounced);
+  visible = katakana(visible);
   if (visible === pronounced) return true;
-  if (visible === "ヶ" || visible === "ケ") return "ガケ".includes(pronounced);
   if (visible === "ッ") return pronounced === "ツ";
   return false;
 }
@@ -74,7 +75,7 @@ export function validReading(unit) {
   const repetition = unit.surface.match(/^([ぁ-ゖァ-ヺｦ-ﾟー]+)×[2２]$/u);
   if (repetition && unit.reading === katakana(repetition[1]).repeat(2)) return true;
   const written = unit.surface.replace(/[〜～ーｰ]+/gu, "ー").split(compatibilitySymbol)
-    .map((part, index) => index % 2 ? part : katakana(part)).join("");
+    .map((part, index) => index % 2 ? part : part.normalize("NFKC")).join("");
   // A Latin word can have a Japanese reading shorter than its spelling.
   const pieces = written.match(/\p{Script=Latin}[\p{Script=Latin}\p{M}]*(?:['’]\p{Script=Latin}[\p{Script=Latin}\p{M}]*)*|./gsu) ?? [];
   const memo = new Map();
@@ -84,7 +85,7 @@ export function validReading(unit) {
     if (memo.has(key)) return memo.get(key);
     const next = pieces[i];
     let ok;
-    if (kana.test(next)) {
+    if (anchor.test(next)) {
       ok = j < unit.reading.length && anchorsMatch(next, unit.reading[j]) && match(i + 1, j + 1);
     } else if (bearing(next) || (next === "@" && mixedAt(written))) {
       ok = false;
@@ -98,7 +99,7 @@ export function validReading(unit) {
     memo.set(key, ok);
     return ok;
   }
-  if (!bearing(written) && !mixedAt(written) && ![...written.matchAll(anchor)].length) return false;
+  if (!bearing(written) && !mixedAt(written) && !pieces.some(piece => anchor.test(piece))) return false;
   return match(0, 0);
 }
 

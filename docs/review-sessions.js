@@ -1,4 +1,4 @@
-import {circleSymbols, digitRun, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=numeric-ruby";
+import {circleSymbols, digitRun, allocateRangeReadings, rememberRangeReadings, requiresReading} from "./syntax.js?v=counter-ko";
 
 const storageKey = "ja-yomi-review-sessions-v1:" + new URL("./", import.meta.url).pathname;
 
